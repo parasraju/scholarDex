@@ -14,7 +14,7 @@ from .errors import (
 from .models import Paper, PaperRef, SummaryResult
 from .summarizer import Generation, GenerationBackend
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 __all__ = [
     "ScholarDex",
     "Paper",
