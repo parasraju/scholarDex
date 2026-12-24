@@ -146,7 +146,7 @@ def save_paper(paper: Paper, result: SummaryResult) -> Path:
 
 
 def _with_legacy_authors(slug: str, meta: dict) -> dict:
-    """Recover author metadata from a v1.1 Markdown header when available."""
+    """Recover author metadata from a legacy Markdown header when available."""
     result = dict(meta)
     if "authors" not in result:
         try:

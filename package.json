@@ -1,6 +1,6 @@
 {
   "name": "scholardex",
-  "version": "1.3.0",
+  "version": "1.0.0",
   "description": "Search academic research papers, find open-access full text, and summarize with your choice of AI model from the terminal.",
   "license": "MIT",
   "author": "Paras Raju",
