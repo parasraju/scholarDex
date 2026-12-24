@@ -6,7 +6,7 @@ import html
 import re
 from urllib.parse import unquote, urlsplit
 
-USER_AGENT = "ScholarDex/1.2 (+https://github.com/parasraju/scholarDex)"
+USER_AGENT = "ScholarDex/1.0.0 (+https://github.com/parasraju/scholarDex)"
 TIMEOUT = (5, 15)
 
 ARXIV_ID_RE = re.compile(

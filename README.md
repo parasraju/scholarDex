@@ -1,5 +1,7 @@
 # ScholarDex
 
+**v1.0.0 · First public npm release**
+
 **From a research question to a reading list, without leaving your terminal.**
 
 ScholarDex is a command-line research paper search tool and AI paper summarizer. Search six academic indexes at once, find openly accessible papers, read the originals, summarize with an AI model you choose, and build a local library for your next literature review.

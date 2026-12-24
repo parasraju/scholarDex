@@ -6,7 +6,7 @@ const { SaxesParser } = require('saxes');
 const { fetch: undiciFetch, EnvHttpProxyAgent, Agent } = require('undici');
 
 const SOURCES = ['arxiv', 'huggingface', 'europe_pmc', 'openalex', 'semantic', 'crossref'];
-const USER_AGENT = 'ScholarDex/1.3 (+https://github.com/parasraju/scholarDex)';
+const USER_AGENT = 'ScholarDex/1.0.0 (+https://github.com/parasraju/scholarDex)';
 const DEFAULT_TIMEOUT_MS = 4500;
 const METADATA_TIMEOUT_MS = 2500;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
