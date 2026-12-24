@@ -2,6 +2,8 @@
 
 ## 1.2.0
 
+- Show numbered paper links in search; open or print a selected result directly with `--open N` or `--link N`.
+
 - Replace Google Scholar scraping and its incompatible transitive dependencies with open-access research indexes, adding Hugging Face Papers, Europe PMC, and OpenAlex, and retaining arXiv, Crossref and Semantic Scholar.
 - Search returns known free-access results by default; `--include-all` includes metadata-only records.
 - Resolve modern and legacy arXiv identifiers; retrieve open-access paper text before summarization when available.

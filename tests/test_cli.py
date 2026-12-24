@@ -74,3 +74,21 @@ class TestCLI(unittest.TestCase):
             self.assertIn("actual-model", result.output)
             self.assertFalse(library.exists())
             self.assertIn("Research evidence", request.call_args.kwargs["json"]["messages"][0]["content"])
+
+    def test_search_prints_links_and_opens_selected_result(self):
+        items = [
+            Paper("First", oa_url="https://example.org/article"),
+            Paper("Second", pdf_url="https://example.org/paper.pdf"),
+        ]
+        for flag in ("--open", "-open", "-o"):
+            with patch("scholardex.app.search_all", return_value=items), patch("webbrowser.open", return_value=True) as browser:
+                result = self.invoke(["search", "fixture", flag, "2", "--link", "1"])
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertIn("https://example.org/article", result.output)
+                self.assertIn("https://example.org/paper.pdf", result.output)
+                browser.assert_called_once_with("https://example.org/paper.pdf")
+        with patch("scholardex.app.search_all", return_value=items), patch("webbrowser.open") as browser:
+            result = self.invoke(["search", "fixture", "--open", "3"])
+            self.assertNotEqual(result.exit_code, 0)
+            self.assertIn("No result #3", result.output)
+            browser.assert_not_called()

@@ -90,6 +90,9 @@ availability and rate limits depend on it.
 scholardex search graph neural networks --count 8
 scholardex search Ironic process theory --include-all
 scholardex search attention mechanism --source huggingface
+# Print numbered links or open a result directly
+scholardex search quantum computing --count 10 --open 20
+scholardex search quantum computing --link 1
 
 # Summarize one result with your configured model
 scholardex search graph neural networks --summarize 3 --no-save

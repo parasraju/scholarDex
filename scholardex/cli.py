@@ -45,12 +45,14 @@ def search(
     summarize_result: Optional[int] = typer.Option(
         None, "--summarize", "-s", min=1, help="Summarize result #N after listing"
     ),
+    open_result: Optional[int] = typer.Option(None, "--open", "-open", "-o", min=1, help="Open result #N in your browser"),
+    link_result: Optional[int] = typer.Option(None, "--link", "-l", min=1, help="Print the link for result #N"),
     save: bool = typer.Option(True, "--save/--no-save", help="Save the summary to the library"),
     open_access_only: bool = typer.Option(True, "--open-access-only/--include-all", help="Filter to known free-access records (or include metadata-only papers)"),
     source: Optional[list[str]] = typer.Option(None, "--source", help="Limit to selected sources: arxiv, huggingface, europe_pmc, openalex, semantic, crossref (repeatable)"),
 ) -> None:
-    """Search papers across all providers, then optionally summarize one result."""
-    _run(lambda sdk: _do_search(sdk, " ".join(query), count, summarize_result, save, open_access_only, source))
+    """Search papers; show links, open or summarize a numbered result."""
+    _run(lambda sdk: _do_search(sdk, " ".join(query), count, summarize_result, save, open_access_only, source, open_result, link_result))
 
 
 @app.command()
@@ -120,7 +122,7 @@ def _run(fn) -> None:
         raise typer.Exit(1) from e
 
 
-def _do_search(sdk: ScholarDex, query: str, count: int, pick: Optional[int], save: bool, open_access_only: bool = True, sources: list[str] | None = None) -> None:
+def _do_search(sdk: ScholarDex, query: str, count: int, pick: Optional[int], save: bool, open_access_only: bool = True, sources: list[str] | None = None, open_result: Optional[int] = None, link_result: Optional[int] = None) -> None:
     with console.status(f"Searching for '{escape(query)}'..."):
         papers = sdk.search(query, limit=count, open_access_only=open_access_only, sources=sources)
 
@@ -146,6 +148,28 @@ def _do_search(sdk: ScholarDex, query: str, count: int, pick: Optional[int], sav
             "Free link" if p.has_open_access else ("Abstract" if p.abstract else "Metadata"),
         )
     console.print(table)
+    console.print("[bold]Paper links (free access where available):[/bold]")
+    for i, paper in enumerate(papers, 1):
+        url = _paper_link(paper)
+        if url:
+            label = "free" if paper.oa_url or paper.pdf_url else "metadata"
+            console.print(f"{i}. [{label}] {url}", markup=False, highlight=False)
+        else:
+            console.print(f"{i}. No URL available", markup=False)
+
+    if open_result is not None or link_result is not None:
+        for index in (open_result, link_result):
+            if index is not None and not 1 <= index <= len(papers):
+                err_console.print(f"[red]No result #{index}. Pick 1-{len(papers)} or increase --count.[/red]")
+                raise typer.Exit(1)
+        if link_result is not None:
+            url = _paper_link(papers[link_result - 1])
+            if not url:
+                err_console.print("[red]No URL available for this paper.[/red]")
+                raise typer.Exit(1)
+            console.print(f"Result #{link_result}: {url}", markup=False)
+        if open_result is not None:
+            _open_paper(papers[open_result - 1])
 
     if pick is not None:
         if pick < 1 or pick > len(papers):
@@ -170,18 +194,26 @@ def _do_get(sdk: ScholarDex, identifier: str) -> None:
 
 
 def _do_open(sdk: ScholarDex, identifier: str) -> None:
-    import webbrowser
-
     with console.status("Resolving paper..."):
         paper = sdk.load(identifier)
-    url = paper.oa_url or paper.pdf_url or paper.url
-    if not url and paper.doi:
-        url = f"https://doi.org/{paper.doi}"
+    _open_paper(paper)
+
+
+def _paper_link(paper: Paper) -> str:
+    return paper.oa_url or paper.pdf_url or paper.url or (f"https://doi.org/{paper.doi}" if paper.doi else "")
+
+
+def _open_paper(paper: Paper) -> None:
+    import webbrowser
+
+    url = _paper_link(paper)
     if not url:
         err_console.print("[red]No URL available for this paper.[/red]")
         raise typer.Exit(1)
-    console.print(f"[dim]Opening {escape(url)}[/dim]")
-    webbrowser.open(url)
+    console.print(f"Opening {url}", markup=False, highlight=False)
+    if not webbrowser.open(url):
+        err_console.print("[yellow]Browser could not be opened. Copy the link above.[/yellow]")
+        raise typer.Exit(1)
 
 
 def _do_summarize(sdk: ScholarDex, identifier: str, save: bool) -> None:
