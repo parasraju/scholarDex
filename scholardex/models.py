@@ -44,8 +44,18 @@ class Paper:
     citations: int = 0
     abstract: str = ""
     full_text: str = ""
+    oa_url: str = ""
+    pdf_url: str = ""
+    pmcid: str = ""
 
     _app: Optional["ScholarDex"] = field(default=None, repr=False, compare=False)
+
+    @property
+    def has_open_access(self) -> bool:
+        """Whether metadata identifies available paper text or a free-access link.
+        URL availability is not guaranteed until opened.
+        """
+        return bool(self.full_text or self.oa_url or self.pdf_url or self.pmcid)
 
     def _bind_app(self, app: "ScholarDex") -> None:
         self._app = app
@@ -68,6 +78,8 @@ class Paper:
 
 
 def format_authors(authors: list[str], limit: int | None = None) -> str:
+    if isinstance(authors, str):
+        authors = [authors] if authors.strip() else []
     if not authors:
         return "Unknown"
     shown = ", ".join(authors[:limit] if limit else authors)

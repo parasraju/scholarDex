@@ -12,13 +12,16 @@ from .errors import (
     SummaryError,
 )
 from .models import Paper, PaperRef, SummaryResult
+from .summarizer import Generation, GenerationBackend
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 __all__ = [
     "ScholarDex",
     "Paper",
     "PaperRef",
     "SummaryResult",
+    "Generation",
+    "GenerationBackend",
     "ScholarDexError",
     "ConfigError",
     "ResolutionError",

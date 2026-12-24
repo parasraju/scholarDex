@@ -1,12 +1,9 @@
-"""Library export to Markdown / JSON.
-
-Storage format is read via storage's index; nothing here knows the
-on-disk layout beyond `storage.LIBRARY_DIR` and `storage.index_path`.
-"""
+"""Export the local library to a separate directory, never over a saved paper."""
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from . import storage
@@ -14,103 +11,75 @@ from .errors import StorageError
 
 
 def export(format_name: str) -> Path:
-    """Export the library in the given format (``md``, ``json``, ``bib``, or ``all``)."""
+    """Export to Markdown, JSON, BibTeX, or all three."""
     format_name = format_name.lower()
-    if format_name == "json":
-        return _export_json()
-    if format_name == "bib" or format_name == "bibtex":
-        return _export_bibtex()
-    if format_name == "all":
-        _export_json()
-        _export_bibtex()
-        return _export_markdown()
-    if format_name == "md":
-        return _export_markdown()
-    raise StorageError(f"Unknown export format: {format_name}")
-
-
-def _export_markdown() -> Path:
-    papers = storage.list_papers()
-    if not papers:
-        raise StorageError("No summaries in the library yet.")
-
-    lines = ["# scholarDex Library", ""]
-    for meta in papers:
-        path = Path(meta.get("file", ""))
-        if not path.exists():
-            continue
-        body = path.read_text(encoding="utf-8")
-        lines.append(body)
-        lines.append("")
-        lines.append("---")
-        lines.append("")
-
-    out = storage.LIBRARY_DIR / "library.md"
-    out.write_text("\n".join(lines), encoding="utf-8")
-    return out
-
-
-def _export_json() -> Path:
-    index = _load_index_raw()
-    out = storage.LIBRARY_DIR / "library.json"
-    out.write_text(json.dumps(index, indent=2, default=str), encoding="utf-8")
-    return out
-
-
-def _export_bibtex() -> Path:
-    index = _load_index_raw()
+    if format_name not in {"json", "bib", "bibtex", "md", "all"}:
+        raise StorageError(f"Unknown export format: {format_name}")
+    index = storage.library_snapshot()
     if not index:
         raise StorageError("No summaries in the library yet.")
-
-    entries = []
-    for slug, meta in index.items():
-        title = meta.get("title", "Untitled")
-        year = meta.get("year", "")
-        source = meta.get("source", "")
-        url = meta.get("url", "")
-        doi = meta.get("doi", "")
-        
-        # Derive citation key from slug or authors/year
-        cite_key = slug.replace("-", "")[:20] or "paper"
-        if not cite_key or not cite_key[0].isalpha():
-            cite_key = f"ref_{cite_key}"
-
-        # Format authors for BibTeX
-        authors = meta.get("authors", [])
-        if isinstance(authors, list):
-            author_str = " and ".join(authors)
-        elif isinstance(authors, str):
-            author_str = authors
-        else:
-            author_str = ""
-
-        fields = [
-            f"  title={{{title}}}"
-        ]
-        if author_str:
-            fields.append(f"  author={{{author_str}}}")
-        if year:
-            fields.append(f"  year={{{year}}}")
-        if doi:
-            fields.append(f"  doi={{{doi}}}")
-        if url:
-            fields.append(f"  url={{{url}}}")
-        if source:
-            fields.append(f"  note={{Source: {source}}}")
-
-        entry = f"@article{{{cite_key},\n" + ",\n".join(fields) + "\n}"
-        entries.append(entry)
-
-    out = storage.LIBRARY_DIR / "library.bib"
-    out.write_text("\n\n".join(entries) + "\n", encoding="utf-8")
-    return out
+    if format_name == "json":
+        return _export_json(index)
+    if format_name in {"bib", "bibtex"}:
+        return _export_bibtex(index)
+    if format_name == "all":
+        _export_json(index)
+        _export_bibtex(index)
+    return _export_markdown(index)
 
 
-def _load_index_raw() -> dict:
-    path = storage.index_path()
-    if not path.exists():
-        return {}
+def _output(name: str, content: str) -> Path:
+    path = storage.LIBRARY_DIR / "exports" / name
+    if path.parent.is_symlink():
+        raise StorageError("Refusing to export into a linked directory.")
+    storage.atomic_write(path, content)
+    return path
+
+
+def _export_markdown(index: dict) -> Path:
+    lines = ["# scholarDex Library", ""]
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception as e:
-        raise StorageError(f"Could not read library index: {e}") from e
+        for slug, _meta in sorted(index.items(), key=lambda pair: pair[1].get("added", ""), reverse=True):
+            path = storage.paper_path(slug)
+            if not path.is_file():
+                raise StorageError(f"Saved summary missing: {slug}.md")
+            lines.extend([path.read_text(encoding="utf-8"), "", "---", ""])
+    except (OSError, UnicodeError) as exc:
+        raise StorageError(f"Could not read saved summary: {exc}") from exc
+    return _output("library.md", "\n".join(lines))
+
+
+def _export_json(index: dict) -> Path:
+    return _output("library.json", json.dumps(index, indent=2, ensure_ascii=False, default=str))
+
+
+def _bib_escape(value: object) -> str:
+    # Escape characters that can disrupt BibTeX braced values or TeX output.
+    replacements = {"\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "%": r"\%",
+                    "&": r"\&", "#": r"\#", "_": r"\_", "$": r"\$",
+                    "~": r"\textasciitilde{}", "^": r"\textasciicircum{}"}
+    return "".join(replacements.get(c, c) for c in str(value)).replace("\n", " ")
+
+
+def _export_bibtex(index: dict) -> Path:
+    entries = []
+    keys = set()
+    for slug, meta in sorted(index.items()):
+        # Preserve the full slug including its unique collision suffix.
+        base = "ref_" + (re.sub(r"[^A-Za-z0-9_-]", "_", slug) or "paper")
+        key = base
+        i = 2
+        while key.casefold() in keys:
+            key = f"{base}_{i}"
+            i += 1
+        keys.add(key.casefold())
+        authors = meta.get("authors") or []
+        if isinstance(authors, list):
+            authors = " and ".join(str(a) for a in authors)
+        fields = [("title", meta.get("title") or "Untitled"),
+                  ("author", authors), ("year", meta.get("year")),
+                  ("doi", meta.get("doi")), ("url", meta.get("url")),
+                  ("note", f"Source: {meta['source']}" if meta.get("source") else "")]
+        rendered = [f"  {name}={{{_bib_escape(value)}}}" for name, value in fields if value]
+        entries.append(f"@article{{{key},\n" + ",\n".join(rendered) + "\n}")
+    return _output("library.bib", "\n\n".join(entries) + "\n")

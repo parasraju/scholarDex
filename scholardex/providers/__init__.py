@@ -1,35 +1,26 @@
-"""Provider registry for scholarDex.
-
-A provider is any object exposing:
-
-    name: str
-    search(query, limit) -> list[Paper]
-    can_resolve(ref) -> bool
-    resolve(ref) -> Paper | None
-
-Adding a provider = drop a module in `providers/` that calls
-`register()`. The facade iterates the registry; there is no other
-wiring to touch.
-"""
+"""Concurrent provider registry with predictable identity merging and ranking."""
 
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Protocol
+from urllib.parse import unquote
 
-from ..models import Paper
+from ..models import Paper, PaperRef
+from ..errors import ResolutionError
 
 logger = logging.getLogger(__name__)
 
 
 class SearchProvider(Protocol):
     name: str
-
     def search(self, query: str, limit: int) -> list[Paper]: ...
-
-    def can_resolve(self, ref: "PaperRef") -> bool: ...
-
-    def resolve(self, ref: "PaperRef") -> Paper | None: ...
+    def can_resolve(self, ref: PaperRef) -> bool: ...
+    def resolve(self, ref: PaperRef) -> Paper | None: ...
 
 
 _REGISTRY: dict[str, SearchProvider] = {}
@@ -44,79 +35,136 @@ def providers() -> list[SearchProvider]:
     return list(_REGISTRY.values())
 
 
-def search_all(query: str, limit: int = 5) -> list[Paper]:
-    """Search every provider concurrently using ThreadPoolExecutor,
-    merging, deduping, and ranking results by citation count and year.
-
-    Provider failures (including scholarly/scraping errors) are logged and
-    swallowed here: callers see the outcome, never the provider internals.
-    """
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-
-    papers: list[Paper] = []
-    prov_list = providers()
+def search_all(query: str, limit: int = 5, *, sources: list[str] | None = None) -> list[Paper]:
+    if limit < 1:
+        return []
+    if sources:
+        selected = {name.lower().replace("-", "_") for name in sources}
+        unknown = selected - set(_REGISTRY)
+        if unknown:
+            raise ResolutionError("Unknown research source. Available: " + ", ".join(_REGISTRY))
+        prov_list = [provider for provider in providers() if provider.name in selected]
+    else:
+        prov_list = providers()
     if not prov_list:
-        return papers
+        return []
 
     def _search_one(provider: SearchProvider) -> list[Paper]:
         try:
-            return provider.search(query, limit)
-        except Exception:
-            logger.exception("provider '%s' search failed", provider.name)
+            return provider.search(query, limit) or []
+        except Exception as exc:
+            # No request URLs/headers in logs (they may contain provider credentials).
+            logger.warning("Research source %s unavailable (%s).", provider.name, type(exc).__name__)
             return []
 
+    # executor.map collects concurrently but preserves registry order, so the
+    # ranking is independent of network response time.
     with ThreadPoolExecutor(max_workers=len(prov_list)) as executor:
-        futures = {executor.submit(_search_one, p): p for p in prov_list}
-        for future in as_completed(futures):
-            try:
-                res = future.result()
-                if res:
-                    papers.extend(res)
-            except Exception:
-                provider = futures[future]
-                logger.exception("provider '%s' search execution failed", provider.name)
-
-    deduped = _dedupe(papers)
-    return _rank(deduped)
+        papers = [p for result in executor.map(_search_one, prov_list) for p in result]
+    return _rank(_dedupe(papers))
 
 
 def _rank(papers: list[Paper]) -> list[Paper]:
-    """Sort papers by citation count (descending) and year (descending).
-
-    None values for citations or year are treated as 0 / 0 (or lowest priority).
-    """
-    return sorted(
-        papers,
-        key=lambda p: (p.citations if p.citations is not None else 0, p.year if p.year is not None else 0),
-        reverse=True,
-    )
+    return sorted(papers, key=lambda p: (-(p.citations or 0), -(p.year or 0), _title_key(p.title), p.doi or p.url or ""))
 
 
-def resolve(ref: "PaperRef") -> Paper | None:
-    """Resolve a reference using the first provider that claims it."""
+def resolve(ref: PaperRef) -> Paper | None:
+    """Resolve using capable providers; enrich matching records where useful."""
+    found: Paper | None = None
     for provider in providers():
-        if not provider.can_resolve(ref):
-            continue
         try:
+            if not provider.can_resolve(ref):
+                continue
             paper = provider.resolve(ref)
-        except Exception:
-            logger.exception("provider '%s' resolve failed", provider.name)
+            if not paper or not paper.title:
+                continue
+        except Exception as exc:
+            logger.warning("Research source %s could not resolve paper (%s).", provider.name, type(exc).__name__)
             continue
-        if paper is not None:
-            return paper
-    return None
+        if found is None:
+            found = paper
+        elif _same_paper(found, paper):
+            found = _merge(found, paper)
+        # Already got a credible result with both content and a free-access link.
+        if found and found.abstract and (found.pdf_url or found.pmcid or found.full_text):
+            break
+    return found
+
+
+def _title_key(title: str | None) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFKC", title or "").casefold() if ch.isalnum())
+
+
+def _doi_key(value: str) -> str:
+    value = unquote(value or "").strip().casefold()
+    return re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", value)
+
+
+def _arxiv_key(value: str) -> str:
+    return re.sub(r"v\d+$", "", (value or "").strip().lower())
+
+
+def _same_paper(a: Paper, b: Paper) -> bool:
+    a_ids = (_doi_key(a.doi), _arxiv_key(a.arxiv_id), (a.pmcid or "").upper())
+    b_ids = (_doi_key(b.doi), _arxiv_key(b.arxiv_id), (b.pmcid or "").upper())
+    if any(x and x == y for x, y in zip(a_ids, b_ids)):
+        return True
+    if any(x and y and x != y for x, y in zip(a_ids, b_ids)):
+        return False
+    # Same normalized title is only a fallback; distinguish known different
+    # papers rather than collapsing every generic title such as "Editorial".
+    if not _title_key(a.title) or _title_key(a.title) != _title_key(b.title):
+        return False
+    if a.year and b.year and abs(a.year - b.year) > 1:
+        return False
+    if a.authors and b.authors:
+        # Last-name comparison tolerates a provider abbreviating given names.
+        def names(authors):
+            if isinstance(authors, str):
+                authors = [authors]
+            return {x.split()[-1].casefold() for x in authors if x and x.strip()}
+        if not names(a.authors) & names(b.authors):
+            return False
+    return True
+
+
+def _merge(a: Paper, b: Paper) -> Paper:
+    # Prefer the better-cited record for display, then fill missing fields.
+    # Keep the longest available abstract/full text and any open-access links.
+    primary, other = (b, a) if (b.citations or 0) > (a.citations or 0) else (a, b)
+    if len(other.authors or []) > len(primary.authors or []):
+        authors = other.authors
+    else:
+        authors = primary.authors or other.authors
+    return replace(primary,
+                   authors=authors,
+                   year=primary.year or other.year,
+                   url=primary.url or other.url,
+                   doi=primary.doi or other.doi,
+                   arxiv_id=primary.arxiv_id or other.arxiv_id,
+                   citations=max(a.citations or 0, b.citations or 0),
+                   abstract=max((a.abstract or "", b.abstract or ""), key=len),
+                   full_text=max((a.full_text or "", b.full_text or ""), key=len),
+                   oa_url=primary.oa_url or other.oa_url,
+                   pdf_url=primary.pdf_url or other.pdf_url,
+                   pmcid=primary.pmcid or other.pmcid)
 
 
 def _dedupe(papers: list[Paper]) -> list[Paper]:
-    seen: set[str] = set()
     result: list[Paper] = []
-    for p in papers:
-        key = "".join(ch.lower() if ch.isalnum() else "" for ch in p.title)
-        if not key or key in seen:
+    for paper in papers:
+        if not _title_key(paper.title):
             continue
-        seen.add(key)
-        result.append(p)
+        # A record may bridge two aliases that arrived separately.
+        indices = [i for i, old in enumerate(result) if _same_paper(old, paper)]
+        if not indices:
+            result.append(paper)
+            continue
+        for i in reversed(indices):
+            paper = _merge(result.pop(i), paper)
+        result.insert(indices[0], paper)
     return result
 
 
-from . import arxiv, crossref, scholar, semantic  # noqa: E402  (register on import)
+# Providers register on import.
+from . import arxiv, huggingface, europe_pmc, openalex, semantic, crossref  # noqa: E402

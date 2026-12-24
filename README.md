@@ -10,127 +10,140 @@
 
   **AI-powered research paper search & summarization for your terminal**
 
-  Search across Google Scholar, arXiv, Semantic Scholar, and Crossref — then get
-  clean, structured Gemini summaries you can save into a local library.
+  Find research across open-access indexes, choose your own AI API and model,
+  and save evidence-based summaries to a local library.
 
   [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org)
-  [![Gemini](https://img.shields.io/badge/Powered%20by-Gemini-4285F4?logo=google&logoColor=white)](https://ai.google.dev)
   [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
   [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)]()
 
-  <a href="#quick-start"><img src="https://img.shields.io/badge/%E2%9A%A1-Quick%20Start-7c3aed?style=for-the-badge"></a>
-  <a href="#usage"><img src="https://img.shields.io/badge/%F0%9F%93%9A-Usage-2563eb?style=for-the-badge"></a>
-  <a href="#python-sdk"><img src="https://img.shields.io/badge/%F0%9F%A7%AA-Python%20SDK-0d9488?style=for-the-badge"></a>
-  <a href="#architecture"><img src="https://img.shields.io/badge/%F0%9F%8F%97-Architecture-475569?style=for-the-badge"></a>
-  <a href="#contributing"><img src="https://img.shields.io/badge/%F0%9F%A4%9D-Contributing-c026d3?style=for-the-badge"></a>
-
 </div>
-
----
 
 ## What it does
 
-- **Search** — one query, four sources: Google Scholar, arXiv, Semantic Scholar, Crossref. Provider failures degrade silently.
-- **Summarize** — structured AI summaries (Abstract, Contributions, Methods, Findings, Limitations) via Google Gemini.
-- **Read** — open any paper in your browser straight from the terminal.
-- **Library** — every summary is saved locally and can be exported to Obsidian-friendly Markdown or JSON.
-- **Flexible input** — pass a URL, a DOI, an arXiv ID, or a local PDF file. Anything works.
+- **Search:** arXiv, Hugging Face Papers, Europe PMC, OpenAlex, Crossref and Semantic Scholar.
+  Search results default to records with a known free-access link; pass
+  `--include-all` to include metadata and abstracts without a free copy.
+- **Read:** open a discovered open-access link in your browser. Availability
+  depends on the publisher or repository; not every paper has a free copy.
+- **Summarize:** retrieves available open-access paper text where possible, or
+  uses a clearly labeled abstract-only summary. No model request is made when
+  no paper evidence is available. Local PDFs are supported.
+- **Bring your own AI:** native Gemini, OpenAI-compatible APIs, Anthropic,
+  and custom Python SDK backends. Model identifiers and base URLs are configurable.
+- **Library:** saves summaries locally and exports to separate Markdown, JSON
+  and BibTeX files without overwriting saved papers.
 
-## Quick Start
+## Install
 
 ```bash
-# 1. Install
 pip install -e .
-
-# 2. Add your free Gemini API key (aistudio.google.com/apikey)
-scholardex config --set-key YOUR_GEMINI_API_KEY
+scholardex --help
 ```
 
-That's it. Run `scholardex --help` to see everything.
+Searching, opening papers, and browsing the library need no AI API key.
+Some research services limit anonymous traffic; OpenAlex basic access may
+be enhanced with an optional `OPENALEX_API_KEY`.
+
+## Configure your AI
+
+The default is Gemini using `gemini-3.5-flash-lite`. You can change it to
+any model supported by your selected API. For a masked key prompt:
+
+```bash
+scholardex config --set-provider gemini --set-model gemini-3.5-flash-lite --prompt-key
+scholardex config --show
+```
+
+OpenAI and other Chat Completions-compatible providers (e.g. OpenRouter, Groq,
+or a local Ollama instance) work with a custom model and API base URL:
+
+```bash
+scholardex config --set-provider openai --set-base-url https://api.openai.com/v1 --set-model YOUR_MODEL --prompt-key
+scholardex config --set-provider openai-compatible --set-base-url https://openrouter.ai/api/v1 --set-model YOUR_MODEL --prompt-key
+scholardex config --set-provider openai-compatible --set-base-url http://localhost:11434/v1 --set-model YOUR_LOCAL_MODEL --clear-key
+scholardex config --set-provider anthropic --set-model YOUR_CLAUDE_MODEL --prompt-key
+```
+
+Use a model ID from your actual provider account. `--prompt-key` is recommended
+over `--set-key KEY`, which can leave a key in shell history. Keys are stored
+locally (with private file permissions on POSIX), never shown by
+`config --show`; switching providers/endpoints clears the old saved key.
+Clear it with `scholardex config --clear-key`.
+
+You can avoid saving credentials at all using environment variables:
+
+- `SCHOLARDEX_AI_PROVIDER`, `SCHOLARDEX_AI_MODEL`, `SCHOLARDEX_AI_BASE_URL`
+- `SCHOLARDEX_AI_API_KEY` (explicit key for the selected endpoint)
+- `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `OPENAI_API_KEY`, or
+  `ANTHROPIC_API_KEY` for the matching official endpoint only.
+
+Old Gemini configurations are recognized, and the retired default model is
+automatically migrated. AI requests send paper text to your selected API; only
+summarize files you are comfortable sharing with that provider. Costs, model
+availability and rate limits depend on it.
 
 ## Usage
 
-### Search & summarize
-
 ```bash
-# List results (no quotes needed for multi-word queries)
-scholardex search Ironic process theory
+# Known free-access results (default)
+scholardex search graph neural networks --count 8
+scholardex search Ironic process theory --include-all
+scholardex search attention mechanism --source huggingface
 
-# List results, then summarize result #3
-scholardex search graph neural networks --summarize 3
+# Summarize one result with your configured model
+scholardex search graph neural networks --summarize 3 --no-save
 
-# Summarize without saving to the library
-scholardex search graph neural networks -s 3 --no-save
+# Resolve a URL, DOI, arXiv ID, or local PDF
+scholardex summarize https://arxiv.org/abs/2005.11401
+scholardex summarize 10.48550/arXiv.2005.11401
+scholardex summarize paper.pdf
+
+# Read and export
+scholardex get 10.48550/arXiv.2005.11401
+scholardex open https://arxiv.org/abs/2005.11401
+scholardex library
+scholardex export --format all
 ```
 
-### Summarize any paper
+Provider failures degrade to the remaining available sources. Search and get
+do not download entire papers. During summarization, retrieval is bounded and
+falls back to an abstract if the full text is not available. Scanned PDFs with
+no extractable text require OCR before summarization. Free copies aren't
+guaranteed for paywalled research, and ScholarDex does not bypass paywalls.
 
-```bash
-scholardex summarize https://arxiv.org/abs/2005.11401   # URL
-scholardex summarize 10.48550/arXiv.2005.11401          # DOI
-scholardex summarize paper.pdf                          # local PDF
-```
-
-### Read & manage
-
-```bash
-scholardex open https://arxiv.org/abs/2005.11401        # open in browser
-scholardex get 10.48550/arXiv.2005.11401                # show metadata only
-scholardex library                                      # list saved summaries
-scholardex export --format all                          # md | json | all
-scholardex config --show                                # view current config
-```
-
-## Commands
-
-| Command | Description |
-|---|---|
-| `search` | Search all providers, optionally summarize a result (`-s N`) |
-| `summarize` | Resolve a URL / DOI / arXiv ID / PDF and summarize it |
-| `open` | Open a paper in your default browser |
-| `get` | Resolve a paper and show its metadata |
-| `library` | List everything saved locally |
-| `export` | Export the library to Markdown / JSON |
-| `config` | Manage the Gemini API key and model |
+Summaries live in `~/.scholardex/library/`, exports in
+`~/.scholardex/library/exports/`. Older saved papers remain in place.
 
 ## Python SDK
-
-The CLI is a thin layer over a clean facade. Use scholarDex as a library:
 
 ```python
 from scholardex import ScholarDex
 
 sdk = ScholarDex()
 papers = sdk.search("graph neural networks")
-paper = papers[0]
-
-summary = paper.summary()        # or sdk.summarize(paper)
-paper.save()                     # or sdk.save(paper, summary)
-print(paper.citation("APA"))     # "Lewis, Patrick (2020). Retrieval-..."
+if papers:
+    paper = papers[0]
+    summary = sdk.summarize(paper)
+    sdk.save(paper, summary)
+    print(paper.citation("APA"))
 ```
 
-## Architecture
+To include metadata-only records, use `sdk.search(query, open_access_only=False)`.
+To integrate an API with another protocol, implement the public
+`GenerationBackend` contract: a `model_name` property and
+`generate(prompt: str) -> Generation`. Inject it via
+`ScholarDex(backend=my_backend)`. Custom backends should return a `Generation`
+with text and the actual model identifier.
 
+## Tests
+
+```bash
+python -m unittest discover -s tests -v
 ```
-CLI ──► ScholarDex facade ──► providers / loader / summarizer / storage
-```
 
-- **Facade** (`app.py`) — the only public entry point; `Paper` is a deep object.
-- **Providers** (`providers/`) — pluggable; drop in a module that calls `register()`.
-- **Summarizer** (`summarizer.py`) — chunking + prompts, Gemini isolated.
-- **Storage** (`storage.py`, `exporters.py`) — local library + exports.
-- Full design notes in [`DESIGN.md`](DESIGN.md).
-
-## Notes
-
-- Long papers are chunked and summarized in parts, then merged.
-- Scanned / image-based PDFs have no extractable text and aren't supported.
-- Summaries live in `~/.scholardex/library/`.
-
-## Contributing
-
-Adding a paper source? Create `scholardex/providers/your_source.py` implementing
-`search` / `can_resolve` / `resolve` and call `register()` — done.
+Network and AI behavior in regression tests uses mocks; no paid model calls
+or API keys are required.
 
 ## License
 

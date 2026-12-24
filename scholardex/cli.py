@@ -12,6 +12,7 @@ import typer
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
+from rich.markup import escape
 
 from . import config as config_mod
 from .app import ScholarDex
@@ -45,9 +46,11 @@ def search(
         None, "--summarize", "-s", min=1, help="Summarize result #N after listing"
     ),
     save: bool = typer.Option(True, "--save/--no-save", help="Save the summary to the library"),
+    open_access_only: bool = typer.Option(True, "--open-access-only/--include-all", help="Filter to known free-access records (or include metadata-only papers)"),
+    source: Optional[list[str]] = typer.Option(None, "--source", help="Limit to selected sources: arxiv, huggingface, europe_pmc, openalex, semantic, crossref (repeatable)"),
 ) -> None:
     """Search papers across all providers, then optionally summarize one result."""
-    _run(lambda sdk: _do_search(sdk, " ".join(query), count, summarize_result, save))
+    _run(lambda sdk: _do_search(sdk, " ".join(query), count, summarize_result, save, open_access_only, source))
 
 
 @app.command()
@@ -87,12 +90,22 @@ def export(
 
 @app.command()
 def config(
-    set_key: Optional[str] = typer.Option(None, "--set-key", "-k", help="Set Gemini API key"),
-    set_model: Optional[str] = typer.Option(None, "--set-model", "-m", help="Set Gemini model name"),
-    show: bool = typer.Option(False, "--show", help="Show current config"),
+    set_key: Optional[str] = typer.Option(None, "--set-key", "-k", help="Set an AI API key (prefer --prompt-key or environment variable)"),
+    prompt_key: bool = typer.Option(False, "--prompt-key", help="Enter an AI API key without echoing it"),
+    clear_key: bool = typer.Option(False, "--clear-key", help="Remove the saved AI API key"),
+    set_provider: Optional[str] = typer.Option(None, "--set-provider", "--provider", "-p", help="gemini, openai-compatible, or anthropic"),
+    set_model: Optional[str] = typer.Option(None, "--set-model", "-m", help="Set any model identifier supported by your API"),
+    set_base_url: Optional[str] = typer.Option(None, "--set-base-url", "--base-url", help="Set API base URL (e.g. https://openrouter.ai/api/v1)"),
+    show: bool = typer.Option(False, "--show", help="Show current AI settings (no key is printed)"),
 ) -> None:
-    """View or update the Gemini configuration."""
-    _run(lambda _sdk: _do_config(set_key, set_model, show))
+    """View or update provider-neutral AI configuration."""
+    if sum([set_key is not None, prompt_key, clear_key]) > 1:
+        raise typer.BadParameter("Use only one of --set-key, --prompt-key, or --clear-key.")
+    if prompt_key:
+        set_key = typer.prompt("API key", hide_input=True)
+    if clear_key:
+        set_key = ""
+    _run(lambda _sdk: _do_config(set_key, set_provider, set_model, set_base_url, show))
 
 
 # ---------------------------------------------------------------------------
@@ -103,32 +116,34 @@ def _run(fn) -> None:
         sdk = ScholarDex()
         fn(sdk)
     except ScholarDexError as e:
-        err_console.print(f"[red]{e}[/red]")
+        err_console.print(f"[red]{escape(str(e))}[/red]")
         raise typer.Exit(1) from e
 
 
-def _do_search(sdk: ScholarDex, query: str, count: int, pick: Optional[int], save: bool) -> None:
-    with console.status(f"Searching for '{query}'..."):
-        papers = sdk.search(query, limit=count)
+def _do_search(sdk: ScholarDex, query: str, count: int, pick: Optional[int], save: bool, open_access_only: bool = True, sources: list[str] | None = None) -> None:
+    with console.status(f"Searching for '{escape(query)}'..."):
+        papers = sdk.search(query, limit=count, open_access_only=open_access_only, sources=sources)
 
     if not papers:
-        err_console.print("[red]No results found from any source.[/red]")
+        err_console.print("[red]No known open-access results. Try --include-all for metadata-only matches.[/red]" if open_access_only else "[red]No results found. Check provider warnings or try another query.[/red]")
         raise typer.Exit(1)
 
-    table = Table(title=f'Results for "{query}"')
+    table = Table(title=f'Results for "{escape(query)}"')
     table.add_column("#", justify="right", style="cyan")
     table.add_column("Title", style="bold")
     table.add_column("Year", justify="right")
     table.add_column("Citations", justify="right")
     table.add_column("Source")
+    table.add_column("Access")
     for i, p in enumerate(papers, 1):
         citations_str = str(p.citations) if (p.citations is not None and p.citations > 0) else "-"
         table.add_row(
             str(i),
-            p.title[:100],
+            escape(p.title[:100]),
             str(p.year or "?"),
             citations_str,
-            p.source or "unknown",
+            escape(p.source or "unknown"),
+            "Free link" if p.has_open_access else ("Abstract" if p.abstract else "Metadata"),
         )
     console.print(table)
 
@@ -140,7 +155,7 @@ def _do_search(sdk: ScholarDex, query: str, count: int, pick: Optional[int], sav
         console.print(f"[dim]Summarizing result #{pick}...[/dim]")
         _print_paper(paper)
         result = _summarize(sdk, paper)
-        console.print(Panel(result.summary, title=f"Summary ({result.model})", border_style="green"))
+        console.print(Panel(escape(result.summary), title=f"Summary ({escape(result.model)})", border_style="green"))
         if save:
             path = sdk.save(paper, result)
             console.print(f"[green]Saved to {path}[/green]")
@@ -159,13 +174,13 @@ def _do_open(sdk: ScholarDex, identifier: str) -> None:
 
     with console.status("Resolving paper..."):
         paper = sdk.load(identifier)
-    url = paper.url
+    url = paper.oa_url or paper.pdf_url or paper.url
     if not url and paper.doi:
         url = f"https://doi.org/{paper.doi}"
     if not url:
         err_console.print("[red]No URL available for this paper.[/red]")
         raise typer.Exit(1)
-    console.print(f"[dim]Opening {url}[/dim]")
+    console.print(f"[dim]Opening {escape(url)}[/dim]")
     webbrowser.open(url)
 
 
@@ -175,7 +190,7 @@ def _do_summarize(sdk: ScholarDex, identifier: str, save: bool) -> None:
     _print_paper(paper)
 
     result = _summarize(sdk, paper)
-    console.print(Panel(result.summary, title=f"Summary ({result.model})", border_style="green"))
+    console.print(Panel(escape(result.summary), title=f"Summary ({escape(result.model)})", border_style="green"))
 
     if save:
         path = sdk.save(paper, result)
@@ -211,21 +226,18 @@ def _do_export(sdk: ScholarDex, format: str) -> None:
     console.print(f"[green]Exported[/green] {path}")
 
 
-def _do_config(set_key, set_model, show) -> None:
-    cfg = config_mod.load_config()
-    if set_key:
-        cfg["gemini"]["api_key"] = set_key
-        config_mod.save_config(cfg)
-        console.print("[green]API key saved.[/green]")
-    if set_model:
-        cfg["gemini"]["model"] = set_model
-        config_mod.save_config(cfg)
-        console.print(f"[green]Model set to {set_model}.[/green]")
-    if show or not (set_key or set_model):
+def _do_config(set_key, set_provider, set_model, set_base_url, show) -> None:
+    if any(v is not None for v in (set_key, set_provider, set_model, set_base_url)):
+        config_mod.update_ai_config(provider=set_provider, api_key=set_key, model=set_model, base_url=set_base_url)
+        console.print("[green]AI configuration saved.[/green]")
+    if show or all(v is None for v in (set_key, set_provider, set_model, set_base_url)):
+        cfg = config_mod.ai_settings()
         console.print(Panel(
-            f"API key: {'[green]set[/green]' if cfg['gemini']['api_key'] else '[red]not set[/red]'}\n"
-            f"Model:   {cfg['gemini']['model']}",
-            title="scholarDex config",
+            f"Provider: {escape(cfg['provider'])}\n"
+            f"Model:    {escape(cfg['model'] or '(not set)')}\n"
+            f"Base URL: {escape(cfg['base_url'])}\n"
+            f"API key:  {'[green]set[/green]' if cfg['api_key'] else '[dim]not set[/dim]'}",
+            title="scholarDex AI config",
         ))
 
 
@@ -233,19 +245,23 @@ def _do_config(set_key, set_model, show) -> None:
 # Helpers
 # ---------------------------------------------------------------------------
 def _print_paper(paper: Paper) -> None:
-    console.print(Panel(
-        f"[bold]{paper.title}[/bold]\n"
-        f"Authors: {format_authors(paper.authors)}\n"
-        f"Year: {paper.year or 'Unknown'}  |  Source: {paper.source or 'Unknown'}  |  "
-        f"Citations: {paper.citations or '-'}\n"
-        f"URL: {paper.url or 'N/A'}"
-        + (f"\nDOI: {paper.doi}" if paper.doi else ""),
-        title="Paper",
-    ))
+    lines = [
+        f"[bold]{escape(paper.title)}[/bold]",
+        f"Authors: {escape(format_authors(paper.authors))}",
+        f"Year: {paper.year or 'Unknown'} | Source: {escape(paper.source or 'Unknown')} | Citations: {paper.citations or '-'}",
+        f"URL: {escape(paper.url or 'N/A')}",
+    ]
+    if paper.doi:
+        lines.append(f"DOI: {escape(paper.doi)}")
+    if paper.oa_url or paper.pdf_url:
+        lines.append(f"Free access: {escape(paper.oa_url or paper.pdf_url)}")
+    else:
+        lines.append("Access: " + ("Available text" if paper.full_text else "Abstract only" if paper.abstract else "Metadata only"))
+    console.print(Panel("\n".join(lines), title="Paper"))
 
 
 def _summarize(sdk: ScholarDex, paper: Paper):
-    with console.status("Summarizing with Gemini..."):
+    with console.status("Retrieving available paper text and summarizing..."):
         return sdk.summarize(paper)
 
 
