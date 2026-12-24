@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scholardex"
-version = "1.2.0"
-description = "AI-powered research paper search and summarization"
+version = "1.3.0"
+description = "Search academic papers, discover open-access full text, and summarize with your own AI model"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 authors = [
-    {name = "Paras"}
+    {name = "Paras Raju"}
 ]
 dependencies = [
     "requests>=2.31",
@@ -20,6 +20,10 @@ dependencies = [
     "toml>=0.10.2",
     "filelock>=3.15,<4"
 ]
+
+[project.urls]
+Homepage = "https://github.com/parasraju/scholarDex"
+Issues = "https://github.com/parasraju/scholarDex/issues"
 
 [project.scripts]
 scholardex = "scholardex.cli:app"
