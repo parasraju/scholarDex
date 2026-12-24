@@ -1,3 +1,5 @@
+> Historical design notes for v1.1. See [README.md](README.md) for the current v1.2 provider, AI configuration, and library export behavior.
+
 # ScholarDex — Design Review
 
 A long-term maintainability review of the current implementation,

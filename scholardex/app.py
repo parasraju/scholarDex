@@ -20,18 +20,20 @@ from . import exporters, storage
 from .loader import Loader, parse_ref
 from .models import Paper, PaperRef, SummaryResult
 from .providers import search_all
-from .summarizer import make_summarizer
+from .summarizer import GenerationBackend, make_summarizer
 
 
 class ScholarDex:
-    def __init__(self) -> None:
+    def __init__(self, *, backend: GenerationBackend | None = None) -> None:
         self._loader = Loader()
-        self._summarizer = make_summarizer()
+        self._summarizer = make_summarizer(backend=backend)
 
     # -- lookup ------------------------------------------------------------
-    def search(self, query: str, limit: int = 5) -> list[Paper]:
-        """Search all sources; provider failures degrade silently."""
-        papers = search_all(query, limit)
+    def search(self, query: str, limit: int = 5, *, open_access_only: bool = True, sources: list[str] | None = None) -> list[Paper]:
+        """Search all sources; by default return records with free-access links."""
+        papers = search_all(query, limit, sources=sources)
+        if open_access_only:
+            papers = [p for p in papers if p.has_open_access]
         for paper in papers:
             paper._bind_app(self)
         return papers
@@ -45,6 +47,7 @@ class ScholarDex:
 
     def summarize(self, paper: Paper) -> SummaryResult:
         """Summarize a paper with the configured AI model."""
+        self._loader.enrich_full_text(paper)
         return self._summarizer.summarize(paper)
 
     # -- persistence -------------------------------------------------------
@@ -61,5 +64,5 @@ class ScholarDex:
         return storage.list_papers()
 
     def export(self, format_name: str = "md") -> Path:
-        """Export the library as 'md', 'json', or 'all'."""
+        """Export the library as 'md', 'json', 'bib', or 'all'."""
         return exporters.export(format_name)

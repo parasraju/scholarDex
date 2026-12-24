@@ -69,6 +69,35 @@ class TestProviderSearchAndRanking(unittest.TestCase):
             prov_mod._REGISTRY.clear()
             prov_mod._REGISTRY.update(old_registry)
 
+    def test_duplicate_merges_better_metadata_regardless_of_order(self):
+        sparse = Paper(title="A paper", citations=0, doi="10.1234/ABC", source="Crossref")
+        rich = Paper(title="A Paper", citations=91, doi="https://doi.org/10.1234/abc",
+                     abstract="An abstract", oa_url="https://example.org/free", source="OpenAlex")
+        for items in ([sparse, rich], [rich, sparse]):
+            merged = _dedupe(items)
+            self.assertEqual(len(merged), 1)
+            self.assertEqual(merged[0].citations, 91)
+            self.assertEqual(merged[0].abstract, "An abstract")
+            self.assertEqual(merged[0].oa_url, "https://example.org/free")
+            self.assertTrue(merged[0].has_open_access)
+
+    def test_same_title_distinct_dois_do_not_merge(self):
+        a = Paper(title="Editorial", doi="10.1234/a")
+        b = Paper(title="Editorial", doi="10.1234/b")
+        self.assertEqual(len(_dedupe([a, b])), 2)
+
+    def test_same_title_years_distinguish_unidentified_papers(self):
+        self.assertEqual(len(_dedupe([Paper("Editorial", year=2010), Paper("Editorial", year=2024)])), 2)
+
+    def test_default_search_limits_to_open_access(self):
+        from scholardex import ScholarDex
+        from unittest.mock import patch
+        items = [Paper("Metadata only"), Paper("Free paper", oa_url="https://example.org/paper")]
+        with patch("scholardex.app.search_all", return_value=items):
+            sdk = ScholarDex()
+            self.assertEqual([p.title for p in sdk.search("test")], ["Free paper"])
+            self.assertEqual(len(sdk.search("test", open_access_only=False)), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
