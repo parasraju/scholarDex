@@ -146,6 +146,12 @@ def _do_search(sdk: ScholarDex, query: str, count: int, pick: Optional[int], sav
             "Free link" if p.has_open_access else ("Abstract" if p.abstract else "Metadata"),
         )
     console.print(table)
+    console.print("[bold]Paper links[/bold]")
+    for i, paper in enumerate(papers, 1):
+        url = paper.oa_url or paper.pdf_url or paper.url
+        if not url and paper.doi:
+            url = f"https://doi.org/{paper.doi}"
+        console.print(f"{i}. {url or 'No link available'}", markup=False, highlight=False)
 
     if pick is not None:
         if pick < 1 or pick > len(papers):

@@ -74,3 +74,21 @@ class TestCLI(unittest.TestCase):
             self.assertIn("actual-model", result.output)
             self.assertFalse(library.exists())
             self.assertIn("Research evidence", request.call_args.kwargs["json"]["messages"][0]["content"])
+
+    def test_plain_search_lists_numbered_links_after_table(self):
+        items = [
+            Paper("First result", oa_url="https://example.org/free"),
+            Paper("Second result", pdf_url="https://example.org/paper.pdf"),
+            Paper("Third result", doi="10.1000/example"),
+            Paper("Fourth result"),
+        ]
+        with patch("scholardex.app.search_all", return_value=items):
+            result = self.invoke(["search", "fixture", "--include-all"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        table_end = result.output.index("Paper links")
+        for number, url in enumerate(("https://example.org/free", "https://example.org/paper.pdf",
+                                      "https://doi.org/10.1000/example", "No link available"), 1):
+            self.assertIn(f"{number}. {url}", result.output[table_end:])
+        self.assertNotIn("https://example.org/free", result.output[:table_end])
+        self.assertIn("First result", result.output[:table_end])
+        self.assertIn("Second result", result.output[:table_end])

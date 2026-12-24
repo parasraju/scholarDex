@@ -86,7 +86,7 @@ availability and rate limits depend on it.
 ## Usage
 
 ```bash
-# Known free-access results (default)
+# Known free-access results (default); matching numbered links appear below the table
 scholardex search graph neural networks --count 8
 scholardex search Ironic process theory --include-all
 scholardex search attention mechanism --source huggingface
