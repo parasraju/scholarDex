@@ -1,6 +1,6 @@
 {
   "name": "scholardex",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Search academic research papers, find open-access full text, and summarize with your choice of AI model from the terminal.",
   "license": "MIT",
   "author": "Paras Raju",
@@ -10,6 +10,8 @@
   "files": [
     "bin/scholardex.cjs",
     "bin/search.cjs",
+    "bin/citations.cjs",
+    "bin/cache.cjs",
     "scholardex/**/*.py",
     "pyproject.toml",
     "CHANGELOG.md",
@@ -20,7 +22,7 @@
     "node": ">=18.17"
   },
   "scripts": {
-    "test": "node --test tests/npm-launcher.test.cjs tests/npm-search.test.cjs",
+    "test": "node --test tests/npm-launcher.test.cjs tests/npm-search.test.cjs tests/npm-citations.test.cjs tests/npm-cache.test.cjs",
     "test:python": "python -m unittest discover -s tests -v"
   },
   "repository": {
@@ -51,7 +53,10 @@
     "bibtex",
     "llm",
     "gemini",
-    "openai"
+    "openai",
+    "citation-tracking",
+    "citation-search",
+    "reference-search"
   ],
   "publishConfig": {
     "access": "public",

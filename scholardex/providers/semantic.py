@@ -76,19 +76,25 @@ def _paper_id(ref: PaperRef) -> str:
 class SemanticProvider:
     name = "semantic"
 
-    def search(self, query: str, limit: int = 5) -> list[Paper]:
+    def search_including_metadata(self, query: str, limit: int) -> list[Paper]:
+        return self.search(query, limit, open_access_only=False)
+
+    def search(self, query: str, limit: int = 5, *, open_access_only: bool = True) -> list[Paper]:
         if not query.strip() or limit <= 0:
             return []
+        params = {"query": query, "limit": limit, "fields": _SEARCH_FIELDS}
+        if open_access_only:
+            params["openAccessPdf"] = ""
         resp = requests.get(
-            f"{_API}/search",
-            params={"query": query, "limit": limit, "fields": _SEARCH_FIELDS, "openAccessPdf": ""},
+            f"{_API}/search", params=params,
             timeout=TIMEOUT,
             headers=_headers(),
             allow_redirects=False,
         )
         resp.raise_for_status()
         return [paper for item in sequence(mapping(resp.json()).get("data"))
-                if (paper := _from_item(mapping(item))).title and paper.pdf_url][:limit]
+                if (paper := _from_item(mapping(item))).title
+                and (not open_access_only or paper.pdf_url)][:limit]
 
     def can_resolve(self, ref: PaperRef) -> bool:
         return bool(_paper_id(ref))

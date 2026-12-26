@@ -128,11 +128,28 @@ def _do_search(sdk: ScholarDex, query: str, count: int, pick: Optional[int], sav
         err_console.print("[red]No known open-access results. Try --include-all for metadata-only matches.[/red]" if open_access_only else "[red]No results found. Check provider warnings or try another query.[/red]")
         raise typer.Exit(1)
 
+    from .loader import parse_ref
+
+    def paper_id(p: Paper) -> str:
+        if p.arxiv_id or p.doi or p.pmcid:
+            return p.arxiv_id or p.doi or p.pmcid
+        if p.url:
+            try:
+                ref = parse_ref(p.url)
+            except ScholarDexError:
+                return ""
+            if ref.kind == "pmid":
+                return f"PMID:{ref.value}"
+            if ref.kind in {"arxiv", "doi", "pmcid", "openalex"}:
+                return ref.value
+        return ""
+
     table = Table(title=f'Results for "{escape(query)}"')
     table.add_column("#", justify="right", style="cyan")
-    table.add_column("Title", style="bold")
+    table.add_column("Title", style="bold", min_width=14)
+    table.add_column("Paper ID", max_width=20, no_wrap=True, overflow="ellipsis")
     table.add_column("Year", justify="right")
-    table.add_column("Citations", justify="right")
+    table.add_column("Cites", justify="right")
     table.add_column("Source")
     table.add_column("Access")
     for i, p in enumerate(papers, 1):
@@ -140,6 +157,7 @@ def _do_search(sdk: ScholarDex, query: str, count: int, pick: Optional[int], sav
         table.add_row(
             str(i),
             escape(p.title[:100]),
+            escape(paper_id(p) or "-"),
             str(p.year or "?"),
             citations_str,
             escape(p.source or "unknown"),
@@ -152,6 +170,8 @@ def _do_search(sdk: ScholarDex, query: str, count: int, pick: Optional[int], sav
         if not url and paper.doi:
             url = f"https://doi.org/{paper.doi}"
         console.print(f"{i}. {url or 'No link available'}", markup=False, highlight=False)
+        if identifier := paper_id(paper):
+            console.print(f"   Paper ID: {identifier}", markup=False, highlight=False)
 
     if pick is not None:
         if pick < 1 or pick > len(papers):
@@ -178,16 +198,29 @@ def _do_get(sdk: ScholarDex, identifier: str) -> None:
 def _do_open(sdk: ScholarDex, identifier: str) -> None:
     import webbrowser
 
-    with console.status("Resolving paper..."):
-        paper = sdk.load(identifier)
-    url = paper.oa_url or paper.pdf_url or paper.url
-    if not url and paper.doi:
-        url = f"https://doi.org/{paper.doi}"
+    from pathlib import Path
+    from .loader import parse_ref
+
+    ref = parse_ref(identifier)
+    if ref.kind == "file":
+        local = Path(ref.value)
+        if local.suffix.lower() != ".pdf":
+            err_console.print("[red]Expected a local PDF file.[/red]")
+            raise typer.Exit(1)
+        url = local.resolve().as_uri()
+    else:
+        with console.status("Resolving paper..."):
+            paper = sdk.load(identifier)
+        url = paper.oa_url or paper.pdf_url or paper.url
+        if not url and paper.doi:
+            url = f"https://doi.org/{paper.doi}"
     if not url:
         err_console.print("[red]No URL available for this paper.[/red]")
         raise typer.Exit(1)
     console.print(f"[dim]Opening {escape(url)}[/dim]")
-    webbrowser.open(url)
+    if not webbrowser.open(url):
+        err_console.print("No browser opened. Open the link above manually.")
+        raise typer.Exit(1)
 
 
 def _do_summarize(sdk: ScholarDex, identifier: str, save: bool) -> None:
@@ -219,10 +252,10 @@ def _do_library(sdk: ScholarDex) -> None:
         citations = meta.get("citations")
         citations_str = str(citations) if (citations is not None and citations > 0) else "-"
         table.add_row(
-            meta["title"][:80],
+            escape(meta["title"][:80]),
             str(meta.get("year") or "?"),
             citations_str,
-            meta.get("source", ""),
+            escape(meta.get("source", "")),
         )
     console.print(table)
 

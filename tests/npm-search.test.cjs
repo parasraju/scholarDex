@@ -132,3 +132,68 @@ test('table rows and borders fit an 80-column terminal', () => {
   const lines = text.split('\n').filter(line => line.startsWith('|') || line.startsWith('+'));
   assert.ok(lines.every(line => line.length <= 80));
 });
+
+test('--include-all removes upstream open-only filters and keeps metadata from all searchable indexes', async () => {
+  const stdout = capture(), stderr = capture(), urls = [];
+  const fetch = async input => {
+    const url = new URL(input);
+    urls.push(url);
+    if (url.hostname === 'www.ebi.ac.uk')
+      return json({resultList:{result:[{title:'Closed PMC paper', source:'MED', id:'9', isOpenAccess:'N'}]}});
+    if (url.hostname === 'api.openalex.org')
+      return json({results:[{title:'Closed Alex paper', doi:'10.1234/a', open_access:{is_oa:false}}]});
+    return json({data:[{title:'Closed Semantic paper',url:'https://example.org/semantic',openAccessPdf:null}]});
+  };
+  const args = ['search','study','--include-all','--source','europe_pmc','--source','openalex','--source','semantic'];
+  assert.equal(await runSearch(parseSearch(args), {fetch, stdout, stderr}), 0, stderr.text);
+  for (const name of ['Closed PMC paper','Closed Alex paper','Closed Semantic paper']) assert.ok(stdout.text.includes(name));
+  assert.equal(urls.find(u => u.hostname === 'api.openalex.org').searchParams.has('filter'), false);
+  assert.equal(urls.find(u => u.hostname === 'api.semanticscholar.org').searchParams.has('openAccessPdf'), false);
+  assert.doesNotMatch(urls.find(u => u.hostname === 'www.ebi.ac.uk').searchParams.get('query'), /OPEN_ACCESS:Y/);
+  assert.doesNotMatch(stdout.text, /Free link/);
+});
+
+test('a title-only record must not collapse distinct works with conflicting DOIs', async () => {
+  const stdout = capture(), stderr = capture();
+  const fetch = async () => json({message:{items:[
+    {title:['Annual Report'], DOI:'10.1234/first'},
+    {title:['Annual Report'], DOI:'10.1234/second'},
+    {title:['Annual Report']}
+  ]}});
+  assert.equal(await runSearch(parseSearch(['search','report','--include-all','--source','crossref']), {fetch,stdout,stderr}), 0);
+  assert.match(stdout.text, /https:\/\/doi\.org\/10\.1234\/first/);
+  assert.match(stdout.text, /https:\/\/doi\.org\/10\.1234\/second/);
+});
+
+test('all providers down is reported as an outage, not as no open-access results', async () => {
+  const stdout = capture(), stderr = capture();
+  const fetch = async () => new Response('unavailable', {status:503});
+  assert.equal(await runSearch(parseSearch(['search','study','--source','openalex']), {fetch,stdout,stderr}), 1);
+  assert.match(stderr.text, /all selected research sources/i);
+  assert.doesNotMatch(stderr.text, /no known open-access results/i);
+});
+
+
+test('ambiguous title-only records never attach evidence to conflicting DOI works, regardless of input order', async () => {
+  const { dedupe } = require('../bin/search.cjs');
+  const base = { title: 'Editorial', year: 0, citations: 0, source: 'Crossref', authors: [], url: '', doi: '', arxivId: '', abstract: '', oaUrl: '', pdfUrl: '', pmcid: '' };
+  const a = { ...base, doi: '10.1000/a' };
+  const b = { ...base, doi: '10.1000/b' };
+  const weak = { ...base, abstract: 'Ambiguous paper evidence' };
+  for (const order of [[a,b,weak],[a,weak,b],[b,a,weak],[b,weak,a],[weak,a,b],[weak,b,a]]) {
+    const actual = dedupe(order);
+    assert.deepEqual(actual.filter(p => p.doi).map(p => p.doi).sort(), [a.doi,b.doi]);
+    assert.ok(actual.filter(p => p.doi).every(p => p.abstract === ''));
+  }
+});
+
+
+test('search table displays usable paper IDs, with complete long IDs below narrow tables', () => {
+  const papers = [{ title:'Preprint', arxivId:'1706.03762', doi:'', pmcid:'', url:'', oaUrl:'', pdfUrl:'', authors:[], abstract:'', year:2017, citations:1, source:'arXiv' },
+    { title:'Long DOI', arxivId:'', doi:'10.1000/this-is-a-very-long-identifier', pmcid:'', url:'', oaUrl:'', pdfUrl:'', authors:[], abstract:'', year:2020, citations:2, source:'Crossref' }];
+  const output = formatResults(papers,'query',80);
+  const [table,links] = output.split('Paper links');
+  assert.match(table,/Paper ID/); assert.match(table,/1706\.03762/);
+  assert.match(table,/10\.1000/); assert.match(links,/Paper ID: 10\.1000\/this-is-a-very-long-identifier/);
+  assert.ok(table.split('\n').filter(l=>l.startsWith('|')||l.startsWith('+')).every(l=>l.length<=80));
+});

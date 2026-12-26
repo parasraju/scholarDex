@@ -31,7 +31,7 @@ class ScholarDex:
     # -- lookup ------------------------------------------------------------
     def search(self, query: str, limit: int = 5, *, open_access_only: bool = True, sources: list[str] | None = None) -> list[Paper]:
         """Search all sources; by default return records with free-access links."""
-        papers = search_all(query, limit, sources=sources)
+        papers = search_all(query, limit, sources=sources, open_access_only=open_access_only)
         if open_access_only:
             papers = [p for p in papers if p.has_open_access]
         for paper in papers:

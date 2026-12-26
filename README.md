@@ -1,6 +1,6 @@
 # ScholarDex
 
-**v1.0.0 · First public npm release**
+**v1.1.0 · Citation tracking and smarter search**
 
 **From a research question to a reading list, without leaving your terminal.**
 
@@ -33,8 +33,9 @@ No AI API key is needed to search, open papers, browse your library or export sa
 
 ## Why ScholarDex?
 
-- **Find research:** concurrent searches across six academic sources, duplicate merging and citation/year ranking.
-- **Read the original:** known free-access links appear below the numbered results table, ready to copy or open.
+- **Find research:** concurrent searches across six academic sources, duplicate merging, citation/year ranking and a local search cache.
+- **Trace citations:** follow both incoming citations and outgoing references from a known paper.
+- **Read the original:** the table includes paper IDs, with known free-access links below the numbered results table, ready to copy or open.
 - **Summarize the evidence:** retrieves available full paper text from open-access PDFs or Europe PMC XML; clearly labels abstract-only summaries when full text is unavailable. It won't request a summary based on metadata alone.
 - **Bring your own AI:** configure Gemini, OpenAI-compatible APIs (including OpenRouter, Groq and local Ollama), Anthropic, or a custom Python backend.
 - **Keep a research library:** save summaries locally and export Markdown, JSON or BibTeX for your research workflow.
@@ -53,6 +54,28 @@ No AI API key is needed to search, open papers, browse your library or export sa
 Search defaults to papers with known free-access links. Use `--include-all` to include abstract and metadata records without a known free copy. Availability depends on the source and publisher; an indexed link isn't a guarantee that the full text remains accessible.
 
 Sources are queried independently, so temporary outages and rate limits don't stop the other providers from returning results. OpenAlex and Semantic Scholar support optional `OPENALEX_API_KEY` and `SEMANTIC_SCHOLAR_API_KEY` environment variables.
+
+## Citation tracking and fast repeat searches
+
+Copy the Paper ID from the search table to trace its citation network. Long identifiers are also printed in full beneath the table. DOI, arXiv, PMID, PMC, Semantic Scholar and OpenAlex identifiers are accepted:
+
+```sh
+scholardex citations 10.48550/arXiv.2005.11401
+scholardex citations 2005.11401 --direction incoming --count 10
+scholardex citations https://arxiv.org/abs/2005.11401 --direction outgoing
+```
+
+Citation tracking uses the Semantic Scholar Graph API, with a clearly labeled OpenAlex fallback for supported identifiers if Semantic Scholar rate-limits a request. Incoming citations are papers that cite the selected paper; outgoing references are papers it cites. The default is five results per direction, and `--count` accepts up to 100. Citation coverage varies by publication, and links are not guaranteed free full text. If anonymous requests are rate-limited, retry later or set `SEMANTIC_SCHOLAR_API_KEY`. The native npm CLI does not need Python for citations.
+
+Repeat native searches reuse each provider’s successful, nonempty results for up to six hours. The local cache has 252 bounded entries of at most 128 KiB each. Failed requests and empty results are retried on the next search, so a partially cached search may still wait for a provider. No API keys, raw search query or complete PDFs are written by the search cache.
+
+```sh
+scholardex search quantum computing
+scholardex search quantum computing --refresh
+scholardex search quantum computing --no-cache
+```
+
+Use `--refresh` to fetch fresh results and replace successful cache entries, or `--no-cache` to bypass the cache entirely. Customize the cache location with `SCHOLARDEX_CACHE_DIR`.
 
 ## Search, read and summarize
 

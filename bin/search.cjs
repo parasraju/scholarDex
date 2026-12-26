@@ -6,7 +6,7 @@ const { SaxesParser } = require('saxes');
 const { fetch: undiciFetch, EnvHttpProxyAgent, Agent } = require('undici');
 
 const SOURCES = ['arxiv', 'huggingface', 'europe_pmc', 'openalex', 'semantic', 'crossref'];
-const USER_AGENT = 'ScholarDex/1.0.0 (+https://github.com/parasraju/scholarDex)';
+const USER_AGENT = 'ScholarDex/1.1.0 (+https://github.com/parasraju/scholarDex)';
 const DEFAULT_TIMEOUT_MS = 4500;
 const METADATA_TIMEOUT_MS = 2500;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -26,6 +26,7 @@ function parseSearch(args) {
   const sources = [];
   let count = DEFAULT_LIMIT;
   let openAccessOnly = true;
+  let cacheMode;
   let literal = false;
   for (let i = 0; i < tokens.length; i++) {
     const arg = tokens[i];
@@ -33,6 +34,10 @@ function parseSearch(args) {
       query.push(arg);
     } else if (arg === '--') {
       literal = true;
+    } else if (arg === '--refresh' || arg === '--no-cache') {
+      const mode = arg === '--refresh' ? 'refresh' : 'off';
+      if (cacheMode && cacheMode !== mode) return null;
+      cacheMode = mode;
     } else if (arg === '--include-all') {
       openAccessOnly = false;
     } else if (arg === '--open-access-only') {
@@ -54,7 +59,7 @@ function parseSearch(args) {
   }
   const text = query.join(' ').trim();
   if (!text) return null;
-  return { query: text, limit: count, openAccessOnly, sources, banner };
+  return { query: text, limit: count, openAccessOnly, sources, banner, ...(cacheMode ? { cacheMode } : {}) };
 }
 
 const str = value => typeof value === 'string' ? value.trim() : '';
@@ -115,11 +120,16 @@ const titleKey = value => str(value).normalize('NFKC').toLowerCase().replace(/[^
 const doiKey = value => decode(str(value)).toLowerCase().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/, '');
 const arxivKey = value => str(value).toLowerCase().replace(/v\d+$/i, '');
 
-function samePaper(a, b) {
-  const pairs = [[doiKey(a.doi), doiKey(b.doi)], [arxivKey(a.arxivId), arxivKey(b.arxivId)],
+function identityPairs(a, b) {
+  return [[doiKey(a.doi), doiKey(b.doi)], [arxivKey(a.arxivId), arxivKey(b.arxivId)],
     [a.pmcid.toUpperCase(), b.pmcid.toUpperCase()]];
+}
+const conflicts = pairs => pairs.some(([x, y]) => x && y && x !== y);
+
+function samePaper(a, b) {
+  const pairs = identityPairs(a, b);
+  if (conflicts(pairs)) return false;
   if (pairs.some(([x, y]) => x && x === y)) return true;
-  if (pairs.some(([x, y]) => x && y && x !== y)) return false;
   if (!titleKey(a.title) || titleKey(a.title) !== titleKey(b.title)) return false;
   if (a.year && b.year && Math.abs(a.year - b.year) > 1) return false;
   if (a.authors.length && b.authors.length) {
@@ -148,18 +158,30 @@ function merge(a, b) {
 }
 
 function dedupe(papers) {
+  // Identify ambiguous aliases against the entire result set before merging.
+  // Otherwise a weak title-only record arriving first can donate its abstract
+  // to the wrong DOI before the conflicting work has even been seen.
+  const ambiguousAliases = new Set(papers.filter(p => {
+    const matches = papers.filter(other => p !== other && samePaper(p, other));
+    return matches.some((a, i) => matches.slice(i + 1).some(b => conflicts(identityPairs(a, b))));
+  }));
   const output = [];
   for (let p of papers) {
+    if (ambiguousAliases.has(p)) continue;
     if (!titleKey(p.title)) continue;
     const indices = output.flatMap((old, i) => samePaper(old, p) ? [i] : []);
-    if (!indices.length) {
+    // A title-only match can point to multiple *different* works. Do not use
+    // that ambiguous record to collapse or attach metadata to either one.
+    const ambiguous = indices.some((i, n) => indices.slice(n + 1)
+      .some(j => conflicts(identityPairs(output[i], output[j]))));
+    if (!indices.length || ambiguous) {
       output.push(p);
       continue;
     }
     for (const i of [...indices].reverse()) p = merge(output.splice(i, 1)[0], p);
     output.splice(indices[0], 0, p);
   }
-  return output;
+  return output.concat([...ambiguousAliases].filter(p => titleKey(p.title)));
 }
 
 const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -329,6 +351,8 @@ class ProviderError extends Error {
   constructor(label) { super(label); this.label = label; }
 }
 
+class InvalidSearchArgument extends ProviderError {}
+
 async function boundedBody(response) {
   const contentLength = Number(response.headers?.get?.('content-length') || 0);
   if (contentLength > MAX_RESPONSE_BYTES) {
@@ -390,7 +414,7 @@ async function request(url, context, headers = {}) {
   }
 }
 
-async function fetchPapers(source, query, limit, context) {
+async function fetchPapers(source, query, limit, context, openAccessOnly) {
   const json = async (url, headers) => JSON.parse(await request(url, context, headers));
   if (source === 'arxiv') {
     return parseArxiv(await request(endpoint('https://export.arxiv.org/api/query', {
@@ -404,27 +428,27 @@ async function fetchPapers(source, query, limit, context) {
   }
   if (source === 'europe_pmc') {
     const data = await json(endpoint('https://www.ebi.ac.uk/europepmc/webservices/rest/search', {
-      query: '(' + query + ') AND OPEN_ACCESS:Y', format: 'json', resultType: 'core', pageSize: limit
+      query: openAccessOnly ? '(' + query + ') AND OPEN_ACCESS:Y' : query, format: 'json', resultType: 'core', pageSize: limit
     }));
     return arr(obj(obj(data).resultList).result).map(obj)
-      .filter(item => str(item.isOpenAccess).toUpperCase() === 'Y').map(europeItem)
-      .filter(p => p.title && hasOA(p)).slice(0, limit);
+      .map(europeItem)
+      .filter(p => p.title && (!openAccessOnly || hasOA(p))).slice(0, limit);
   }
   if (source === 'openalex') {
     const key = str(context.env.OPENALEX_API_KEY);
     const data = await json(endpoint('https://api.openalex.org/works', {
-      search: query, filter: 'is_oa:true', per_page: limit,
+      search: query, ...(openAccessOnly && { filter: 'is_oa:true' }), per_page: limit,
       select: 'id,doi,title,display_name,publication_year,authorships,cited_by_count,abstract_inverted_index,open_access,best_oa_location,ids'
     }), key ? { Authorization: 'Bearer ' + key } : {});
     return arr(obj(data).results).map(obj).map(openalexItem)
-      .filter(p => p.title && hasOA(p)).slice(0, limit);
+      .filter(p => p.title && (!openAccessOnly || hasOA(p))).slice(0, limit);
   }
   if (source === 'semantic') {
     const key = str(context.env.SEMANTIC_SCHOLAR_API_KEY);
     const data = await json(endpoint('https://api.semanticscholar.org/graph/v1/paper/search', {
-      query, limit, fields: 'title,authors,year,externalIds,abstract,citationCount,url,openAccessPdf', openAccessPdf: ''
+      query, limit, fields: 'title,authors,year,externalIds,abstract,citationCount,url,openAccessPdf', ...(openAccessOnly && { openAccessPdf: '' })
     }), key ? { 'x-api-key': key } : {});
-    return arr(obj(data).data).map(obj).map(semanticItem).filter(p => p.title && p.pdfUrl).slice(0, limit);
+    return arr(obj(data).data).map(obj).map(semanticItem).filter(p => p.title && (!openAccessOnly || hasOA(p))).slice(0, limit);
   }
   if (source === 'crossref') {
     const data = await json(endpoint('https://api.crossref.org/works', {
@@ -438,7 +462,7 @@ async function fetchPapers(source, query, limit, context) {
 async function searchPapers(options, context) {
   const selected = options.sources?.length ? options.sources : SOURCES;
   const unknown = selected.filter(source => !SOURCES.includes(source));
-  if (unknown.length) throw new ProviderError('Unknown research source. Available: ' + SOURCES.join(', '));
+  if (unknown.length) throw new InvalidSearchArgument('Unknown research source. Available: ' + SOURCES.join(', '));
   // Promise.all retains input order, so arrival time cannot affect rank/deduplication.
   const groups = await Promise.all(SOURCES.filter(source => selected.includes(source)).map(async source => {
     try {
@@ -446,14 +470,18 @@ async function searchPapers(options, context) {
       // are also supplying OA links. Keep the full budget in metadata mode.
       const providerContext = source === 'crossref' && options.openAccessOnly && selected.length > 1
         ? { ...context, timeoutMs: Math.min(context.timeoutMs, METADATA_TIMEOUT_MS) } : context;
-      return await fetchPapers(source, options.query, options.limit, providerContext);
+      const fetchRows = () => fetchPapers(source, options.query, options.limit, providerContext, options.openAccessOnly);
+      return context.cache
+        ? await context.cache.load({ source, query: options.query, limit: options.limit, openAccessOnly: options.openAccessOnly }, fetchRows, options.cacheMode)
+        : await fetchRows();
     } catch (error) {
       const label = error instanceof ProviderError ? error.label : error?.name === 'AbortError' ? 'timeout' : 'request failed';
       context.stderr.write(`Research source ${source} unavailable (${label}).\n`);
-      return [];
+      return null;
     }
   }));
-  const papers = rank(dedupe(groups.flat()));
+  if (groups.every(group => group === null)) throw new ProviderError('All selected research sources are unavailable. Retry later.');
+  const papers = rank(dedupe(groups.filter(group => group !== null).flat()));
   return options.openAccessOnly ? papers.filter(hasOA) : papers;
 }
 
@@ -478,23 +506,39 @@ function cell(text, width, right = false) {
   const pad = ' '.repeat(Math.max(0, width - item.cells));
   return right ? pad + item.text : item.text + pad;
 }
+function citationIdentifier(p) {
+  // Use the same validator as the citations command so every displayed ID is usable.
+  const { paperID } = require('./citations.cjs');
+  for (const candidate of [p.arxivId, p.doi, p.pmcid, p.url, p.oaUrl, p.pdfUrl]) {
+    const id = paperID(candidate);
+    if (id) return id.replace(/^(?:DOI|ARXIV|OPENALEX):/, '').replace(/^PMCID:/, 'PMC');
+  }
+  return '';
+}
 function formatResults(papers, query, columns = 100) {
-  const rows = papers.map((p, i) => [
-    i + 1, p.title, p.year || '?', p.citations > 0 ? p.citations : '-',
-    p.source || 'unknown', hasOA(p) ? 'Free link' : p.abstract ? 'Abstract' : 'Metadata'
-  ]);
-  const widths = [3, 0, 4, 9, columns < 80 ? 13 : 19, 9];
+  const ids = papers.map(citationIdentifier);
+  const compact = columns < 72;
+  const wide = columns >= 100;
+  const rows = papers.map((p, i) => {
+    const common = [i + 1, p.title, ids[i] || '-'];
+    const cites = p.citations > 0 ? p.citations : '-';
+    return compact ? [...common, cites] : [...common, p.year || '?', cites,
+      p.source || 'unknown', hasOA(p) ? 'Free link' : p.abstract ? 'Abstract' : 'Metadata'];
+  });
+  const idWidth = Math.max(8, Math.min(wide ? 24 : 15, Math.max(...ids.map(id => id.length), 8)));
+  const widths = compact ? [3, 0, idWidth, 5] : [3, 0, idWidth, 4, 5, wide ? 16 : 9, 9];
   const overhead = widths.reduce((sum, width) => sum + width, 0) + 3 * widths.length + 1;
   widths[1] = Math.max(8, Math.min(64, columns - overhead));
-  const heading = ['#', 'Title', 'Year', 'Citations', 'Source', 'Access'];
+  const heading = compact ? ['#', 'Title', 'Paper ID', 'Cites'] : ['#', 'Title', 'Paper ID', 'Year', 'Cites', 'Source', 'Access'];
   const rule = '+' + widths.map(w => '-'.repeat(w + 2)).join('+') + '+';
-  const row = data => '| ' + data.map((val, i) => cell(val, widths[i], [0, 2, 3].includes(i))).join(' | ') + ' |';
+  const row = data => '| ' + data.map((val, i) => cell(val, widths[i], (compact ? [0, 3] : [0, 3, 4]).includes(i))).join(' | ') + ' |';
   const lines = ['Results for "' + terminalText(query) + '"', rule, row(heading), rule,
     ...rows.map(row), rule, '', 'Paper links'];
   for (const [i, p] of papers.entries()) {
     const url = publicLink(p.oaUrl) || publicLink(p.pdfUrl) || publicLink(p.url) ||
       (doi(p.doi) ? 'https://doi.org/' + doi(p.doi) : '');
     lines.push(`${i + 1}. ${url || 'No link available'}`);
+    if (ids[i] && truncate(ids[i], widths[2]).clipped) lines.push('   Paper ID: ' + ids[i]);
   }
   return lines.join('\n') + '\n';
 }
@@ -510,6 +554,12 @@ async function runSearch(options, overrides = {}) {
     stderr: error
   };
   try {
+    if (overrides.cache) context.cache = overrides.cache;
+    else if (!overrides.fetch && options.cacheMode !== 'off') {
+      const { createSearchCache } = require('./cache.cjs');
+      const { cacheBase } = require('./scholardex.cjs');
+      context.cache = createSearchCache({ baseDir: cacheBase(context.env) });
+    }
     // Avoid creating a proxy agent in mock tests; environment routing supports
     // HTTPS_PROXY, HTTP_PROXY and NO_PROXY without embedding credentials.
     if (!overrides.fetch) {
@@ -529,11 +579,11 @@ async function runSearch(options, overrides = {}) {
     return 0;
   } catch (err) {
     error.write(err instanceof ProviderError ? err.label + '\n' : 'Search could not complete.\n');
-    return 1;
+    return err instanceof InvalidSearchArgument ? 2 : 1;
   } finally {
     // No abandoned connection should keep a one-off npx process alive.
     if (dispatcher) await dispatcher.destroy().catch(() => {});
   }
 }
 
-module.exports = { parseSearch, runSearch, parseArxiv, dedupe, rank, formatResults };
+module.exports = { parseSearch, runSearch, parseArxiv, dedupe, rank, formatResults, request, doi, arxivId, publicLink, terminalText, ProviderError };

@@ -94,13 +94,15 @@ def _quoted(value: str) -> str:
 class EuropePMCProvider:
     name = "europe_pmc"
 
-    def search(self, query: str, limit: int = 5) -> list[Paper]:
+    def search_including_metadata(self, query: str, limit: int) -> list[Paper]:
+        return self.search(query, limit, open_access_only=False)
+
+    def search(self, query: str, limit: int = 5, *, open_access_only: bool = True) -> list[Paper]:
         if not query.strip() or limit <= 0:
             return []
-        items = _query(f"({query}) AND OPEN_ACCESS:Y", limit)
-        return [paper for item in items if _is_oa(item)
-                and (paper := _from_item(item)).title
-                and (paper.oa_url or paper.pdf_url or paper.pmcid)][:limit]
+        items = _query(f"({query}) AND OPEN_ACCESS:Y" if open_access_only else query, limit)
+        return [paper for item in items if (paper := _from_item(item)).title
+                and (not open_access_only or paper.has_open_access)][:limit]
 
     def can_resolve(self, ref: PaperRef) -> bool:
         return ref.kind in ("doi", "pmid", "pmcid")

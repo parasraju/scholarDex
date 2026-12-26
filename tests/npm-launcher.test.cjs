@@ -250,3 +250,13 @@ test('invalid ordinary search syntax fails quickly without Python', () => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /search --help/);
 });
+
+test('search -h works, but --help after the option terminator is a literal query term', () => {
+  const cli = path.join(root,'bin','scholardex.cjs');
+  const help = cp.spawnSync(process.execPath,[cli,'search','-h'],{encoding:'utf8'});
+  assert.equal(help.status,0,help.stderr);
+  assert.match(help.stdout,/Usage: scholardex search/);
+  const literal = cp.spawnSync(process.execPath,[cli,'search','--source','unknown','--','--help'],{encoding:'utf8'});
+  assert.equal(literal.status,2,literal.stdout);
+  assert.match(literal.stderr,/Unknown research source/);
+});
