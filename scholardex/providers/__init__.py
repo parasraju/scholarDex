@@ -35,7 +35,8 @@ def providers() -> list[SearchProvider]:
     return list(_REGISTRY.values())
 
 
-def search_all(query: str, limit: int = 5, *, sources: list[str] | None = None) -> list[Paper]:
+def search_all(query: str, limit: int = 5, *, sources: list[str] | None = None,
+               open_access_only: bool = True) -> list[Paper]:
     if limit < 1:
         return []
     if sources:
@@ -51,7 +52,10 @@ def search_all(query: str, limit: int = 5, *, sources: list[str] | None = None) 
 
     def _search_one(provider: SearchProvider) -> list[Paper]:
         try:
-            return provider.search(query, limit) or []
+            search = provider.search
+            if not open_access_only:
+                search = getattr(provider, "search_including_metadata", search)
+            return search(query, limit) or []
         except Exception as exc:
             # No request URLs/headers in logs (they may contain provider credentials).
             logger.warning("Research source %s unavailable (%s).", provider.name, type(exc).__name__)
@@ -104,13 +108,19 @@ def _arxiv_key(value: str) -> str:
     return re.sub(r"v\d+$", "", (value or "").strip().lower())
 
 
+def _identifiers(paper: Paper) -> tuple[str, str, str]:
+    return _doi_key(paper.doi), _arxiv_key(paper.arxiv_id), (paper.pmcid or "").upper()
+
+
+def _conflict(a: Paper, b: Paper) -> bool:
+    return any(x and y and x != y for x, y in zip(_identifiers(a), _identifiers(b)))
+
+
 def _same_paper(a: Paper, b: Paper) -> bool:
-    a_ids = (_doi_key(a.doi), _arxiv_key(a.arxiv_id), (a.pmcid or "").upper())
-    b_ids = (_doi_key(b.doi), _arxiv_key(b.arxiv_id), (b.pmcid or "").upper())
-    if any(x and x == y for x, y in zip(a_ids, b_ids)):
-        return True
-    if any(x and y and x != y for x, y in zip(a_ids, b_ids)):
+    if _conflict(a, b):
         return False
+    if any(x and x == y for x, y in zip(_identifiers(a), _identifiers(b))):
+        return True
     # Same normalized title is only a fallback; distinguish known different
     # papers rather than collapsing every generic title such as "Editorial".
     if not _title_key(a.title) or _title_key(a.title) != _title_key(b.title):
@@ -152,12 +162,16 @@ def _merge(a: Paper, b: Paper) -> Paper:
 
 def _dedupe(papers: list[Paper]) -> list[Paper]:
     result: list[Paper] = []
-    for paper in papers:
+    # Handle identified papers first so a title-only record arriving early
+    # cannot donate evidence to one of several incompatible papers.
+    for paper in sorted(papers, key=lambda p: not any(_identifiers(p))):
         if not _title_key(paper.title):
             continue
         # A record may bridge two aliases that arrived separately.
         indices = [i for i, old in enumerate(result) if _same_paper(old, paper)]
-        if not indices:
+        ambiguous = any(_conflict(result[i], result[j]) for n, i in enumerate(indices)
+                        for j in indices[n + 1:])
+        if not indices or ambiguous:
             result.append(paper)
             continue
         for i in reversed(indices):

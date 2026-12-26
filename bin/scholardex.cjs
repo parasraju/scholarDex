@@ -353,6 +353,7 @@ async function main(args = process.argv.slice(2)) {
 
 Usage:
   scholardex search <query>       Search six research indexes and list links
+  scholardex citations <paper>     Find citing papers and references
   scholardex get <paper>          Show paper details
   scholardex open <paper>         Open a paper in your browser
   scholardex summarize <paper>    Summarize a paper using your chosen AI
@@ -365,7 +366,9 @@ Run scholardex search --help for search options.
 `);
       return 0;
     }
-    if (plain[0] === 'search' && plain.slice(1).includes('--help')) {
+    const endOptions = plain.indexOf('--');
+    const optionTokens = plain.slice(1, endOptions === -1 ? undefined : endOptions);
+    if (plain[0] === 'search' && optionTokens.some(arg => ['--help', '-h'].includes(arg))) {
       process.stdout.write(`Usage: scholardex search <query> [options]
 
 Options:
@@ -374,6 +377,8 @@ Options:
                           europe_pmc, openalex, semantic, crossref)
   --include-all           Include metadata-only results
   --open-access-only      Only known free-access results (default)
+  --refresh               Fetch fresh results, updating the search cache
+  --no-cache              Bypass the search cache
   -s, --summarize <N>     Summarize result N (requires configured AI and Python)
   --save / --no-save      Save the summary to the local library
   --help                  Show this help
@@ -381,6 +386,9 @@ Options:
 Every search displays numbered paper links below the table.
 `);
       return 0;
+    }
+    if (plain[0] === 'citations') {
+      return await require('./citations.cjs').runCitations(plain.slice(1));
     }
     if (plain[0] === 'search') {
       const { parseSearch, runSearch } = require('./search.cjs');
@@ -395,8 +403,12 @@ Every search displays numbered paper links below the table.
       }
       // The advanced summarize path uses the Python engine; ordinary invalid
       // search syntax should be rejected immediately without installing Python.
-      const advanced = plain.slice(1).some(arg =>
+      const advanced = optionTokens.some(arg =>
         arg === '--summarize' || arg.startsWith('--summarize=') || /^-s(?:\d+)?$/.test(arg));
+      if (advanced && optionTokens.some(arg => ['--refresh','--no-cache'].includes(arg))) {
+        process.stderr.write('Cache options apply to native search, not --summarize.\n');
+        return 2;
+      }
       if (!advanced) {
         process.stderr.write('Invalid search arguments. Run scholardex search --help.\n');
         return 2;

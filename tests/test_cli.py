@@ -90,5 +90,7 @@ class TestCLI(unittest.TestCase):
                                       "https://doi.org/10.1000/example", "No link available"), 1):
             self.assertIn(f"{number}. {url}", result.output[table_end:])
         self.assertNotIn("https://example.org/free", result.output[:table_end])
+        self.assertIn("Paper ID", result.output[:table_end])
+        self.assertIn("Paper ID: 10.1000/example", result.output[table_end:])
         self.assertIn("First result", result.output[:table_end])
         self.assertIn("Second result", result.output[:table_end])

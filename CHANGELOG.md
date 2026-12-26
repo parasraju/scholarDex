@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- Add native `scholardex citations` for incoming citations and outgoing references, with numbered links and copyable paper IDs in search results, Semantic Scholar coverage and OpenAlex fallback on rate limits.
+- Cache successful, nonempty native search results per provider for six hours. Use `--refresh` or `--no-cache` to control caching.
+- Fix metadata-inclusive search filters in Europe PMC, OpenAlex and Semantic Scholar across Node and Python.
+- Prevent ambiguous paper titles from merging incompatible identifiers and mixing evidence.
+- Distinguish provider outages from empty search results, correct CLI help and argument handling, and preserve numbered links.
+- Open local PDFs without extracting text, return an error if the browser cannot open, and preserve bracketed library titles.
+
 ## 1.0.0
 
 The first public npm release of ScholarDex.

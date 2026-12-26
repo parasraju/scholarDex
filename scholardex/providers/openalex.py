@@ -80,19 +80,25 @@ def _from_item(item: dict) -> Paper:
 class OpenAlexProvider:
     name = "openalex"
 
-    def search(self, query: str, limit: int = 5) -> list[Paper]:
+    def search_including_metadata(self, query: str, limit: int) -> list[Paper]:
+        return self.search(query, limit, open_access_only=False)
+
+    def search(self, query: str, limit: int = 5, *, open_access_only: bool = True) -> list[Paper]:
         if not query.strip() or limit <= 0:
             return []
+        params = {"search": query, "per_page": limit, "select": _FIELDS}
+        if open_access_only:
+            params["filter"] = "is_oa:true"
         resp = requests.get(
-            _API,
-            params={"search": query, "filter": "is_oa:true", "per_page": limit, "select": _FIELDS},
+            _API, params=params,
             headers=_headers(),
             timeout=TIMEOUT,
             allow_redirects=False,
         )
         resp.raise_for_status()
         return [paper for item in sequence(mapping(resp.json()).get("results"))
-                if (paper := _from_item(mapping(item))).title and (paper.oa_url or paper.pdf_url)][:limit]
+                if (paper := _from_item(mapping(item))).title
+                and (not open_access_only or paper.has_open_access)][:limit]
 
     def can_resolve(self, ref: PaperRef) -> bool:
         return ref.kind in ("doi", "openalex")
