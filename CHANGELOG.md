@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Report malformed JSON provider result envelopes as unavailable rather than as empty search results; valid empty result lists remain supported and healthy providers continue independently.
+
 ## 1.1.0
 
 - Add native `scholardex citations` for incoming citations and outgoing references, with numbered links and copyable paper IDs in search results, Semantic Scholar coverage and OpenAlex fallback on rate limits.

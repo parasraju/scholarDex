@@ -197,3 +197,29 @@ test('search table displays usable paper IDs, with complete long IDs below narro
   assert.match(table,/10\.1000/); assert.match(links,/Paper ID: 10\.1000\/this-is-a-very-long-identifier/);
   assert.ok(table.split('\n').filter(l=>l.startsWith('|')||l.startsWith('+')).every(l=>l.length<=80));
 });
+
+test('malformed success responses are provider failures, not empty scholarly results', async () => {
+  for (const source of ['huggingface', 'europe_pmc', 'openalex', 'semantic', 'crossref']) {
+    const stdout = capture(), stderr = capture();
+    const fetch = async () => json({error:'do-not-log-provider-message'});
+    assert.equal(await runSearch(parseSearch(['search','study','--source',source]), {fetch,stdout,stderr}), 1);
+    assert.equal(stdout.text, '');
+    assert.match(stderr.text, new RegExp('Research source '+source+' unavailable \\(invalid response\\)'));
+    assert.match(stderr.text, /All selected research sources are unavailable/);
+    assert.doesNotMatch(stderr.text, /No known open-access results|do-not-log-provider-message/);
+  }
+});
+
+test('malformed provider data warns without losing healthy results; valid empty data is not an outage', async () => {
+  const stdout = capture(), stderr = capture();
+  const fetch = async input => new URL(input).hostname === 'api.openalex.org'
+    ? json({results:null}) : json([{paper:{id:'2501.12345',title:'Healthy provider result'}}]);
+  assert.equal(await runSearch(parseSearch(['search','study','--source','openalex','--source','huggingface']), {fetch,stdout,stderr}),0);
+  assert.match(stdout.text,/Healthy provider result/);
+  assert.match(stderr.text,/Research source openalex unavailable \(invalid response\)/);
+
+  const emptyOut = capture(), emptyErr = capture();
+  assert.equal(await runSearch(parseSearch(['search','study','--source','openalex']), {fetch:async () => json({results:[]}),stdout:emptyOut,stderr:emptyErr}),1);
+  assert.match(emptyErr.text,/No known open-access results/);
+  assert.doesNotMatch(emptyErr.text,/unavailable/);
+});

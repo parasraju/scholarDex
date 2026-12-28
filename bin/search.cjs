@@ -6,7 +6,7 @@ const { SaxesParser } = require('saxes');
 const { fetch: undiciFetch, EnvHttpProxyAgent, Agent } = require('undici');
 
 const SOURCES = ['arxiv', 'huggingface', 'europe_pmc', 'openalex', 'semantic', 'crossref'];
-const USER_AGENT = 'ScholarDex/1.1.0 (+https://github.com/parasraju/scholarDex)';
+const USER_AGENT = 'ScholarDex/1.1.1 (+https://github.com/parasraju/scholarDex)';
 const DEFAULT_TIMEOUT_MS = 4500;
 const METADATA_TIMEOUT_MS = 2500;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -414,6 +414,12 @@ async function request(url, context, headers = {}) {
   }
 }
 
+// Missing/malformed result envelopes are provider failures, not zero matches.
+function resultRows(value) {
+  if (!Array.isArray(value)) throw new ProviderError('invalid response');
+  return value;
+}
+
 async function fetchPapers(source, query, limit, context, openAccessOnly) {
   const json = async (url, headers) => JSON.parse(await request(url, context, headers));
   if (source === 'arxiv') {
@@ -423,14 +429,14 @@ async function fetchPapers(source, query, limit, context, openAccessOnly) {
   }
   if (source === 'huggingface') {
     const data = await json(endpoint('https://huggingface.co/api/papers/search', { q: query.slice(0, 250), limit }));
-    return (Array.isArray(data) ? data : arr(obj(data).papers)).map(obj).map(huggingfaceItem)
+    return resultRows(Array.isArray(data) ? data : obj(data).papers).map(obj).map(huggingfaceItem)
       .filter(p => p.title).slice(0, limit);
   }
   if (source === 'europe_pmc') {
     const data = await json(endpoint('https://www.ebi.ac.uk/europepmc/webservices/rest/search', {
       query: openAccessOnly ? '(' + query + ') AND OPEN_ACCESS:Y' : query, format: 'json', resultType: 'core', pageSize: limit
     }));
-    return arr(obj(obj(data).resultList).result).map(obj)
+    return resultRows(obj(obj(data).resultList).result).map(obj)
       .map(europeItem)
       .filter(p => p.title && (!openAccessOnly || hasOA(p))).slice(0, limit);
   }
@@ -440,7 +446,7 @@ async function fetchPapers(source, query, limit, context, openAccessOnly) {
       search: query, ...(openAccessOnly && { filter: 'is_oa:true' }), per_page: limit,
       select: 'id,doi,title,display_name,publication_year,authorships,cited_by_count,abstract_inverted_index,open_access,best_oa_location,ids'
     }), key ? { Authorization: 'Bearer ' + key } : {});
-    return arr(obj(data).results).map(obj).map(openalexItem)
+    return resultRows(obj(data).results).map(obj).map(openalexItem)
       .filter(p => p.title && (!openAccessOnly || hasOA(p))).slice(0, limit);
   }
   if (source === 'semantic') {
@@ -448,13 +454,13 @@ async function fetchPapers(source, query, limit, context, openAccessOnly) {
     const data = await json(endpoint('https://api.semanticscholar.org/graph/v1/paper/search', {
       query, limit, fields: 'title,authors,year,externalIds,abstract,citationCount,url,openAccessPdf', ...(openAccessOnly && { openAccessPdf: '' })
     }), key ? { 'x-api-key': key } : {});
-    return arr(obj(data).data).map(obj).map(semanticItem).filter(p => p.title && (!openAccessOnly || hasOA(p))).slice(0, limit);
+    return resultRows(obj(data).data).map(obj).map(semanticItem).filter(p => p.title && (!openAccessOnly || hasOA(p))).slice(0, limit);
   }
   if (source === 'crossref') {
     const data = await json(endpoint('https://api.crossref.org/works', {
       query, rows: limit, select: 'title,author,issued,DOI,abstract,URL,is-referenced-by-count'
     }));
-    return arr(obj(obj(data).message).items).map(obj).map(crossrefItem).filter(p => p.title).slice(0, limit);
+    return resultRows(obj(obj(data).message).items).map(obj).map(crossrefItem).filter(p => p.title).slice(0, limit);
   }
   return [];
 }

@@ -1,6 +1,6 @@
 # ScholarDex
 
-**v1.1.0 · Citation tracking and smarter search**
+**v1.1.1 · Citation tracking and smarter search**
 
 **From a research question to a reading list, without leaving your terminal.**
 
@@ -53,7 +53,7 @@ No AI API key is needed to search, open papers, browse your library or export sa
 
 Search defaults to papers with known free-access links. Use `--include-all` to include abstract and metadata records without a known free copy. Availability depends on the source and publisher; an indexed link isn't a guarantee that the full text remains accessible.
 
-Sources are queried independently, so temporary outages and rate limits don't stop the other providers from returning results. OpenAlex and Semantic Scholar support optional `OPENALEX_API_KEY` and `SEMANTIC_SCHOLAR_API_KEY` environment variables.
+Sources are queried independently, so temporary outages, malformed provider responses and rate limits don't stop the other providers from returning results. OpenAlex and Semantic Scholar support optional `OPENALEX_API_KEY` and `SEMANTIC_SCHOLAR_API_KEY` environment variables.
 
 ## Citation tracking and fast repeat searches
 
