@@ -130,6 +130,20 @@ test('Europe PMC search links resolve to PubMed and PubMed Central identifiers',
 });
 
 
+test('legacy NCBI PMC article links resolve only on the recognized host and path', async () => {
+  const legacy = 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC2228573/';
+  const valid = await run([legacy, '--direction', 'incoming'], () => json({ data: [] }));
+  assert.equal(valid.status, 0, valid.err);
+  assert.equal(valid.urls.length, 1);
+  assert.equal(decodeURIComponent(valid.urls[0].pathname), '/graph/v1/paper/PMCID:2228573/citations');
+  for (const url of [legacy.replace('/pmc/articles/', '/books/'), legacy + 'figure/1/',
+                     legacy.replace('PMC2228573', 'PMC0'), legacy.replace('www.ncbi.nlm.nih.gov', 'example.org')]) {
+    const invalid = await run([url]);
+    assert.equal(invalid.status, 2, url);
+    assert.equal(invalid.urls.length, 0, url);
+  }
+});
+
 test('paper IDs copied from the search table can drive citations directly', async () => {
   for (const [id,expected] of [['PMC12345','PMCID:12345'],['PMID:12345','PMID:12345'],['a'.repeat(40),'a'.repeat(40)]]) {
     const r=await run([id,'--direction','outgoing'],()=>json({data:[]}));
