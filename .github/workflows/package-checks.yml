@@ -1,0 +1,16 @@
+name: Package checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Package checks
+    uses: parasraju/plumber/.github/workflows/package-quality.yml@0d8b0a3c6649a543da91af5999d79a37a80e6a58
+    with:
+      python: true
