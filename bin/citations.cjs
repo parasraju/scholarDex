@@ -34,6 +34,9 @@ function paperID(input) {
     else if (host === 'semanticscholar.org') {
       const m = /^\/paper\/(?:[^/]+\/)?([a-f0-9]{40})$/i.exec(path);
       return m ? m[1].toLowerCase() : '';
+    } else if (host === 'ncbi.nlm.nih.gov') {
+      const pmc = /^\/pmc\/articles\/PMC([1-9]\d*)$/i.exec(path);
+      return pmc ? 'PMCID:' + pmc[1] : '';
     } else if (host === 'europepmc.org' || host === 'pmc.ncbi.nlm.nih.gov') {
       const pmc = /^\/(?:articles|article\/PMC)\/(PMC[1-9]\d*)$/i.exec(path);
       if (pmc) return 'PMCID:' + pmc[1].toUpperCase().slice(3);
