@@ -23,7 +23,8 @@
   },
   "scripts": {
     "test": "node --test tests/npm-launcher.test.cjs tests/npm-search.test.cjs tests/npm-citations.test.cjs tests/npm-cache.test.cjs",
-    "test:python": "python -m unittest discover -s tests -v"
+    "test:python": "python -m unittest discover -s tests -v",
+    "ci:verify": "python .ci/verify.py"
   },
   "repository": {
     "type": "git",
