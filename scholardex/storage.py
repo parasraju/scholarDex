@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import unicodedata
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 
@@ -50,7 +51,7 @@ def _load_index() -> dict:
     return {}
 
 
-def atomic_write(path: Path, text: str) -> None:
+def atomic_write(path: Path, text: str | Iterable[str]) -> None:
     """Replace a generated file atomically, leaving the old file on failure."""
     temp_path = None
     try:
@@ -58,7 +59,10 @@ def atomic_write(path: Path, text: str) -> None:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                          prefix=f".{path.name}-", delete=False) as temp:
             temp_path = Path(temp.name)
-            temp.write(text)
+            if isinstance(text, str):
+                temp.write(text)
+            else:
+                temp.writelines(text)
             temp.flush()
             os.fsync(temp.fileno())
         os.replace(temp_path, path)
@@ -171,9 +175,15 @@ def library_snapshot() -> dict[str, dict]:
     return {slug: _with_legacy_authors(slug, meta) for slug, meta in _load_index().items()}
 
 
+def newest_first(index: dict[str, dict]) -> list[str]:
+    # JSON preserves insertion order, including for legacy minute-only timestamps.
+    return sorted(reversed(index), key=lambda slug: index[slug].get("added", ""), reverse=True)
+
+
 def list_papers() -> list[dict]:
     """Return saved papers, newest added first."""
-    return sorted(library_snapshot().values(), key=lambda meta: meta.get("added", ""), reverse=True)
+    index = library_snapshot()
+    return [index[slug] for slug in newest_first(index)]
 
 
 def delete_paper(slug: str) -> bool:
@@ -184,9 +194,9 @@ def delete_paper(slug: str) -> bool:
             if slug not in index:
                 return False
             path = paper_path(slug)
+            path.unlink(missing_ok=True)
             del index[slug]
             _save_index(index)
-            path.unlink(missing_ok=True)
             return True
     except (OSError, Timeout) as exc:
         raise StorageError(f"Could not delete paper: {exc}") from exc
