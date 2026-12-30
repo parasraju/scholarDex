@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from . import storage
@@ -25,10 +26,10 @@ def export(format_name: str) -> Path:
     if format_name == "all":
         _export_json(index)
         _export_bibtex(index)
-    return _export_markdown(index)
+    return _output("library.md", _markdown_chunks(index))
 
 
-def _output(name: str, content: str) -> Path:
+def _output(name: str, content: str | Iterable[str]) -> Path:
     path = storage.LIBRARY_DIR / "exports" / name
     if path.parent.is_symlink():
         raise StorageError("Refusing to export into a linked directory.")
@@ -36,17 +37,20 @@ def _output(name: str, content: str) -> Path:
     return path
 
 
-def _export_markdown(index: dict) -> Path:
-    lines = ["# scholarDex Library", ""]
+def _markdown_chunks(index: dict) -> Iterator[str]:
+    yield "# scholarDex Library\n"
     try:
-        for slug, _meta in sorted(index.items(), key=lambda pair: pair[1].get("added", ""), reverse=True):
+        for slug in storage.newest_first(index):
             path = storage.paper_path(slug)
             if not path.is_file():
                 raise StorageError(f"Saved summary missing: {slug}.md")
-            lines.extend([path.read_text(encoding="utf-8"), "", "---", ""])
+            yield "\n"
+            with path.open(encoding="utf-8") as source:
+                while chunk := source.read(64 * 1024):
+                    yield chunk
+            yield "\n\n---\n"
     except (OSError, UnicodeError) as exc:
         raise StorageError(f"Could not read saved summary: {exc}") from exc
-    return _output("library.md", "\n".join(lines))
 
 
 def _export_json(index: dict) -> Path:

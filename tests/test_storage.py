@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from scholardex.models import Paper, SummaryResult
+from scholardex.errors import StorageError
 from scholardex import storage, exporters
 
 
@@ -79,6 +81,41 @@ class TestStorageLibrary(unittest.TestCase):
         self.assertTrue(storage.delete_paper(slug))
         self.assertFalse(path1.exists())
         self.assertNotIn(slug, storage._load_index())
+
+    def test_delete_can_retry_after_unlink_or_index_failure(self):
+        for failure in ("unlink", "index"):
+            with self.subTest(failure=failure):
+                path = storage.save_paper(Paper("Retry"), SummaryResult("Retry", "text", "test"))
+                fault = (patch.object(Path, "unlink", side_effect=PermissionError())
+                         if failure == "unlink" else
+                         patch.object(storage, "_save_index", side_effect=StorageError("fixture")))
+                with fault, self.assertRaises(StorageError):
+                    storage.delete_paper(path.stem)
+                self.assertIn(path.stem, storage._load_index())
+                self.assertEqual(path.exists(), failure == "unlink")
+                self.assertTrue(storage.delete_paper(path.stem))
+                self.assertFalse(path.exists())
+                self.assertNotIn(path.stem, storage._load_index())
+
+    def test_same_minute_list_and_markdown_export(self):
+        with patch("scholardex.storage.datetime") as clock:
+            clock.now().strftime.return_value = "2026-01-02 12:00"
+            for title in ("Older", "Newer"):
+                storage.save_paper(Paper(title), SummaryResult(title, "summary", "test"))
+        self.assertEqual([p["title"] for p in storage.list_papers()], ["Newer", "Older"])
+        older = self.lib_dir / "older.md"
+        older.write_bytes(b"first\r\nline")
+        long_text = "x" * 70000 + "\n"
+        (self.lib_dir / "newer.md").write_bytes(long_text.encode())
+        output = exporters.export("md")
+        expected = "# scholarDex Library\n\n" + long_text + "\n\n---\n\nfirst\nline\n\n---\n"
+        self.assertEqual(output.read_bytes(), expected.replace("\n", os.linesep).encode())
+        original = output.read_bytes()
+        older.write_bytes(b"\xff")
+        with self.assertRaises(StorageError):
+            exporters.export("md")
+        self.assertEqual(output.read_bytes(), original)
+        self.assertEqual(list(output.parent.iterdir()), [output])
 
     def test_export_never_overwrites_paper(self):
         p = Paper(title="library", authors=["Jane Doe"])
